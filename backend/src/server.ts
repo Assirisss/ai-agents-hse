@@ -19,6 +19,9 @@ import { modelFromEnvironment } from './planning/model.js'
 import { PlanningScheduler } from './planning/scheduler.js'
 import { registerPlanningCommands } from './planning/telegram.js'
 import { TelegramService } from './telegram/service.js'
+import { HealthStore } from './health/store.js'
+import { HealthService } from './health/service.js'
+import { healthAiConfiguration } from './health/config.js'
 
 if (existsSync('.env')) loadEnvFile('.env')
 const port = Number(process.env.PORT || 8787)
@@ -49,7 +52,10 @@ const wardrobePlanner = runpodPlanner || (routerKey
   : wardrobeModel ? new OllamaPlanner(wardrobeModel, process.env.WARDROBE_LLM_URL || process.env.TREND_LLM_URL || 'http://127.0.0.1:11434') : planner)
 const financial = await setupFinance(process.env, planning)
 if (financial?.bot) registerSharedFinance(telegram, financial.bot, financial.telegramPort, (chatId) => Boolean(planningStore.chatProfile(chatId)))
-const app = createApp(service, { planning, wardrobePlanner, finance: financial?.finance, financeChat: financial?.chat, payments: financial?.payments })
+const healthConfig = healthAiConfiguration()
+if (healthConfig.warning) console.warn(healthConfig.warning)
+const health = new HealthService(new HealthStore(resolve(process.env.HEALTH_DB_PATH || 'data/health.sqlite')), healthConfig.assistant, healthConfig.monthlyLimit)
+const app = createApp(service, { planning, wardrobePlanner, health, finance: financial?.finance, financeChat: financial?.chat, payments: financial?.payments })
 app.addHook('onClose', async () => { financial?.payments.stop(); await financial?.store.close() })
 await app.listen({ port, host: '127.0.0.1' })
 await telegram.start()
