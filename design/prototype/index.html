@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#101113">
+  <meta name="theme-color" content="#000000">
   <title>Graphite · Дела и календарь</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
@@ -18,14 +18,25 @@
       <nav id="navigation" aria-label="Разделы ассистента"></nav>
       <div class="sidebar-foot"><span class="device-dot"></span>Локальный прототип</div>
     </aside>
-    <main id="main" tabindex="-1">
-      <div class="page">
-        <header class="topline"><span>Личный ассистент <b aria-hidden="true">/</b> <span id="section-name"></span></span><button id="guide" type="button">О шаблоне</button></header>
-        <div id="workspace"></div>
+    <div class="content">
+      <main id="main" tabindex="-1">
+        <div class="page">
+          <header class="topline">
+            <span>
+              <span class="breadcrumb-brand">Graphite</span><span class="breadcrumb-desktop">Личный ассистент</span>
+              <b aria-hidden="true">/</b><span id="section-name"></span>
+            </span>
+            <button id="guide" type="button">О шаблоне</button>
+          </header>
+          <div id="workspace"></div>
+        </div>
+      </main>
+      <div id="feedback">
+        <span id="message" role="status" aria-live="polite" aria-atomic="true"></span>
+        <button id="undo" type="button" hidden>Отменить</button>
       </div>
-    </main>
+    </div>
   </div>
   <dialog id="modal" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
-  <div id="feedback" role="status" aria-live="polite"></div>
 </body>
 </html>

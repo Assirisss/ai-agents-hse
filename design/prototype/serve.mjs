@@ -7,7 +7,6 @@ const assets = new Map([
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
-  ['/wardrobe.png', ['../../docs/assets/wardrobe-presentation-still-life.png', 'image/png']],
 ])
 
 const port = Number(process.argv[2] || 5180)
