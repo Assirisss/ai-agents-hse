@@ -15,6 +15,8 @@ import type { ResearchPlanner } from './trends/planner.js'
 import { OpenRouterWardrobeVision, type WardrobeVision } from './wardrobe/vision.js'
 import { registerWardrobeWeatherRoutes, WardrobeWeatherService } from './wardrobe/weather.js'
 import { registerSecondBrainRoutes, SecondBrainWardrobe } from './wardrobe/secondbrain.js'
+import { registerWardrobeDataRoutes } from './wardrobe/data-routes.js'
+import { WardrobeStore } from './wardrobe/store.js'
 import { PlanningError } from './planning/schema.js'
 import { registerPlanningRoutes } from './planning/routes.js'
 import type { PlanningService } from './planning/service.js'
@@ -29,6 +31,8 @@ type AppOptions = {
   vision?: WardrobeVision
   weather?: WardrobeWeatherService
   secondBrain?: SecondBrainWardrobe
+  /** Persistent wardrobe; tests get an in-memory one. */
+  wardrobeStore?: WardrobeStore
   planning?: PlanningService
   finance?: FinanceService
   financeChat?: FinanceChatService
@@ -51,7 +55,7 @@ export function createApp(service = new TrendResearchService(), options: AppOpti
       } catch { return reply.code(403).send({ error: 'Недопустимый источник запроса' }) }
     }
   })
-  app.addHook('onSend', async (_request, reply) => { reply.header('Cache-Control', 'no-store') })
+  app.addHook('onSend', async (_request, reply) => { if (!reply.hasHeader('Cache-Control')) reply.header('Cache-Control', 'no-store') })
   app.get('/api/health', async () => ({ status: 'ok' }))
   if (options.health) registerHealthRoutes(app, options.health)
   registerTrendRoutes(app, service)
@@ -61,7 +65,11 @@ export function createApp(service = new TrendResearchService(), options: AppOpti
   })
   registerWardrobeAgentRoutes(app, stylist, vision)
   registerWardrobeWeatherRoutes(app, options.weather ?? new WardrobeWeatherService())
-  registerSecondBrainRoutes(app, options.secondBrain ?? new SecondBrainWardrobe())
+  const secondBrain = options.secondBrain ?? new SecondBrainWardrobe()
+  registerSecondBrainRoutes(app, secondBrain)
+  const wardrobeStore = options.wardrobeStore ?? new WardrobeStore()
+  registerWardrobeDataRoutes(app, wardrobeStore, secondBrain)
+  app.addHook('onClose', async () => wardrobeStore.close())
   app.register(async (scope) => registerFinanceRoutes(scope, finance, financeChat, payments))
   if (planning) {
     registerPlanningRoutes(app, planning)

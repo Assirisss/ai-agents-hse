@@ -83,7 +83,10 @@ export default function AddDialog({ purchase, onClose }: { purchase?: WishlistIt
     try {
       const list = await fetchSecondBrain(signal)
       setImporting({ done: 0, total: list.items.length })
-      const added = await importSecondBrain(list.items, s.repository, s.garments, (done, total) => setImporting({ done, total }), signal)
+      // The server copies files straight into its database; the browser fallback is for repositories without that.
+      const added = s.repository.importSecondBrain
+        ? await s.repository.importSecondBrain().then(report => { setImporting({ done: list.items.length, total: list.items.length }); return report.added })
+        : await importSecondBrain(list.items, s.repository, s.garments, (done, total) => setImporting({ done, total }), signal)
       await s.reload()
       s.toast(added ? `Импортировано ${added} ${plural(added, 'вещь', 'вещи', 'вещей')} из SecondBrain` : 'Все вещи из SecondBrain уже в гардеробе')
       onClose()

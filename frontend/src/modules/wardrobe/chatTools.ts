@@ -4,6 +4,7 @@ import type { Garment, GarmentPhoto, WardrobeRepository } from './types'
 import type { ChatAsset, ChatAssets } from './chatAssets'
 import { inspectChatPhoto, PhotoInspectionError } from './chatPhotos'
 import { removePhotoBackground } from './photoProcessor'
+import { loadPhoto } from './serverRepository'
 
 const metadata = ({ id, name, category, color, season, brand, notes, updatedAt }: Garment): AgentGarment => ({ id, name, category, color, season, brand, notes, updatedAt })
 const fields = ['name', 'category', 'color', 'season', 'brand', 'notes'] as const
@@ -26,7 +27,7 @@ export function createChatToolExecutor(options: {
     if (id.startsWith('garment:')) {
       const garment = (await options.repository.list()).find(item => item.id === id.slice(8))
       if (!garment) throw new Error('Вещь удалена или не найдена.')
-      return { id, name: garment.name, photo: garment.photo, createdAt: garment.createdAt }
+      return { id, name: garment.name, photo: await loadPhoto(garment.photo), createdAt: garment.createdAt }
     }
     if (!allowed.has(id)) throw new Error('Изображение не относится к этому диалогу.')
     const asset = await options.assets.get(id)

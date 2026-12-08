@@ -1,4 +1,4 @@
-import { categories, colors, currencies, priorities, seasons } from './types'
+import { categories, colors, currencies, isStoredPhoto, priorities, seasons } from './types'
 import type { Garment, WishlistDraft } from './types'
 
 export function parsePrice(value: string): number | null {
@@ -34,6 +34,8 @@ export function validateGarment(garment: Garment): Garment {
   if (!garment.name.trim() || garment.name.trim().length > 100 || garment.brand.length > 80 || garment.notes.length > 1000) throw new Error('Проверьте название и описание вещи.')
   if (!Object.hasOwn(categories, garment.category) || !Object.hasOwn(colors, garment.color) || !Object.hasOwn(seasons, garment.season)) throw new Error('Проверьте характеристики вещи.')
   if (garment.priceMinor != null && (!Number.isSafeInteger(garment.priceMinor) || garment.priceMinor < 0 || garment.priceMinor > 99_999_999_999)) throw new Error('Укажите корректную цену вещи.')
-  if (!(garment.photo?.original instanceof Blob) || !garment.photo.original.size || !(garment.photo.display instanceof Blob) || !garment.photo.display.size) throw new Error('Для гардероба нужна фотография вещи.')
+  const photo = garment.photo
+  const stored = !!photo && isStoredPhoto(photo) && !!photo.displayUrl && !!photo.originalUrl
+  if (!stored && !(photo && !isStoredPhoto(photo) && photo.original instanceof Blob && photo.original.size && photo.display instanceof Blob && photo.display.size)) throw new Error('Для гардероба нужна фотография вещи.')
   return { ...garment, name: garment.name.trim(), brand: garment.brand.trim(), notes: garment.notes.trim() }
 }

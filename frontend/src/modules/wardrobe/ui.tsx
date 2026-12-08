@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type { Category, Garment, OutfitLayer } from './types'
+import { isStoredPhoto } from './types'
 import { colorHex } from './looks'
 
 const paths = {
@@ -38,13 +39,9 @@ export function weatherIcon(code: number | undefined): IconName {
 
 /** Binds an object URL to the image element lifetime. */
 export function GarmentImage({ garment, alt }: { garment: Garment; alt?: string }) {
-  const bind = useCallback((image: HTMLImageElement | null) => {
-    if (!image) return
-    const url = URL.createObjectURL(garment.photo.display)
-    image.src = url
-    return () => URL.revokeObjectURL(url)
-  }, [garment.photo.display])
-  return <img ref={bind} className="w-garment" alt={alt ?? garment.name} draggable={false} />
+  const photo = garment.photo
+  if (isStoredPhoto(photo)) return <img src={photo.displayUrl} className="w-garment" alt={alt ?? garment.name} draggable={false} decoding="async" />
+  return <BlobImage blob={photo.display} alt={alt ?? garment.name} />
 }
 export function BlobImage({ blob, alt, className = 'w-garment' }: { blob: Blob; alt: string; className?: string }) {
   const bind = useCallback((image: HTMLImageElement | null) => {

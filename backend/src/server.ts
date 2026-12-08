@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { loadEnvFile } from 'node:process'
 import { createApp } from './app.js'
+import { WardrobeStore } from './wardrobe/store.js'
 import { setupFinance } from './finance/setup.js'
 import { registerSharedFinance } from './finance/shared-telegram.js'
 import { resolve } from 'node:path'
@@ -56,7 +57,8 @@ if (financial?.bot) registerSharedFinance(telegram, financial.bot, financial.tel
 const healthConfig = healthAiConfiguration()
 if (healthConfig.warning) console.warn(healthConfig.warning)
 const health = new HealthService(new HealthStore(resolve(process.env.HEALTH_DB_PATH || 'data/health.sqlite')), healthConfig.assistant, healthConfig.monthlyLimit)
-const app = createApp(service, { publicUrl: planning.publicUrl, planning, wardrobePlanner, health, finance: financial?.finance, financeChat: financial?.chat, payments: financial?.payments })
+const wardrobeStore = new WardrobeStore(resolve(process.env.WARDROBE_DB_PATH || 'data/wardrobe.sqlite'))
+const app = createApp(service, { wardrobeStore, publicUrl: planning.publicUrl, planning, wardrobePlanner, health, finance: financial?.finance, financeChat: financial?.chat, payments: financial?.payments })
 app.addHook('onClose', async () => { financial?.payments.stop(); await financial?.store.close() })
 await app.listen({ port, host })
 await telegram.start()

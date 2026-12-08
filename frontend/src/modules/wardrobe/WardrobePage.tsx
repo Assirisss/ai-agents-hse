@@ -7,13 +7,13 @@ import LookEditor from './LookEditor'
 import LooksView from './LooksView'
 import { arrangeLook, wearStatsMap } from './looks'
 import { combinationKey } from './outfitDomain'
-import { browserWardrobeRepository } from './repository'
+import { moveBrowserWardrobeToServer, serverWardrobeRepository } from './serverRepository'
 import { WardrobeContext } from './store'
 import type { AddRequest, EditorRequest, WardrobeStore } from './store'
 import StylistDrawer from './StylistDrawer'
 import TodayView from './TodayView'
 import type { Garment, Outfit, WardrobePlan, WardrobeRepository, WearEvent, WishlistItem } from './types'
-import { Icon, Toasts, useToasts } from './ui'
+import { Icon, Toasts, plural, useToasts } from './ui'
 import { useLocalDate } from './useLocalDate'
 import './wardrobe.css'
 
@@ -21,7 +21,7 @@ type View = 'today' | 'closet' | 'looks'
 type Segment = 'items' | 'wish' | 'stats'
 const TABS: [View, string][] = [['today', 'Сегодня'], ['closet', 'Вещи'], ['looks', 'Образы']]
 
-export default function WardrobePage({ repository = browserWardrobeRepository }: { repository?: WardrobeRepository } = {}) {
+export default function WardrobePage({ repository = serverWardrobeRepository }: { repository?: WardrobeRepository } = {}) {
   const today = useLocalDate()
   const week = useWeekContext(today)
   const { toasts, push, dismiss } = useToasts()
@@ -49,11 +49,15 @@ export default function WardrobePage({ repository = browserWardrobeRepository }:
 
   useEffect(() => {
     let active = true
-    reload().then(() => { if (active) setLoading(false) }).catch(() => { if (active) { setLoadError('Не удалось открыть гардероб в этом браузере. Разреши сохранение данных сайта и обнови страницу.'); setLoading(false) } })
+    // A one-time move of what older versions kept in this browser; failures leave the browser copy for a later attempt.
+    const moved = repository === serverWardrobeRepository ? moveBrowserWardrobeToServer(repository).catch(() => 0) : Promise.resolve(0)
+    moved.then(count => { if (count && active) push(`Перенёс в базу ${count} ${plural(count, 'вещь', 'вещи', 'вещей')} из браузера`) })
+      .then(reload).then(() => { if (active) setLoading(false) })
+      .catch(cause => { if (active) { setLoadError(cause instanceof Error ? cause.message : 'Не удалось открыть гардероб.'); setLoading(false) } })
     const controller = new AbortController()
     void fetchSecondBrain(controller.signal).then(result => { if (active) setSecondBrain({ configured: result.configured, available: result.items.length }) })
     return () => { active = false; controller.abort() }
-  }, [reload])
+  }, [reload, repository, push])
 
   const known = useMemo(() => new Set(garments.map(item => item.id)), [garments])
   const importable = secondBrain.configured ? Math.max(0, secondBrain.available - garments.filter(item => item.source?.kind === 'secondbrain').length) : 0

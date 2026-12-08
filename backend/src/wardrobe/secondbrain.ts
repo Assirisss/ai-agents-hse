@@ -83,7 +83,7 @@ export class SecondBrainWardrobe {
     return { configured: true, items: this.rows().filter(row => row.cutout || row.original).map(mapRow) }
   }
 
-  photo(id: number): { bytes: Buffer; type: string } | null {
+  photo(id: number): { bytes: Buffer; type: string; cutout: boolean } | null {
     if (!this.configured) return null
     const row = this.rows().find(item => item.id === id)
     if (!row) return null
@@ -95,7 +95,7 @@ export class SecondBrainWardrobe {
       const name = index === 0 ? row.cutout : row.original
       if (!path || !name || !fileName.test(name) || !existsSync(path)) continue
       const extension = name.split('.').pop()!.toLowerCase()
-      return { bytes: readFileSync(path), type: extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg' }
+      return { bytes: readFileSync(path), type: extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg', cutout: index === 0 }
     }
     return null
   }

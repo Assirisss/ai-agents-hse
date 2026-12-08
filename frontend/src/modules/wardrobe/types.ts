@@ -1,4 +1,5 @@
 import type { WardrobeAction } from '../../../../shared/wardrobe-agent'
+import type { WardrobeImportReport, WardrobeStoredPhoto } from '../../../../shared/wardrobe-data'
 
 export const categories = {
   tops: 'Верх',
@@ -52,9 +53,14 @@ export type GarmentPhoto = {
   processing: 'original' | 'background-removed'
 }
 
+/** A photo already kept by the server and served by URL. */
+export type StoredPhoto = WardrobeStoredPhoto
+export const isStoredPhoto = (photo: GarmentPhoto | StoredPhoto): photo is StoredPhoto => 'displayUrl' in photo
+
 export type Garment = GarmentDraft & {
   id: string
-  photo: GarmentPhoto
+  /** Blobs while a new photo is on its way to the server, a stored photo afterwards. */
+  photo: GarmentPhoto | StoredPhoto
   /** Purchase price in kopecks; used for cost per wear. */
   priceMinor?: number | null
   /** Where an imported garment came from, so a repeated import does not duplicate it. */
@@ -122,6 +128,8 @@ export interface WardrobeRepository {
   purchaseWishlistItem(id: string, garment: Garment): Promise<{ item: WishlistItem; garment: Garment }>
   /** Transactional, idempotent application of a reviewed chat card. */
   applyAgentAction(action: WardrobeAction, photo?: GarmentPhoto): Promise<string>
+  /** Server-side copy of the local SecondBrain wardrobe, when the repository supports it. */
+  importSecondBrain?(): Promise<WardrobeImportReport>
 }
 
 /** A specialised CV service can implement this without changing the catalogue. */
