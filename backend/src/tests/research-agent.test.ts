@@ -291,7 +291,10 @@ void test('OpenRouter tool calls preserve correlation IDs and never expose the k
   assert.equal(body.model, 'openrouter/free')
   assert.equal('plugins' in body, false)
   const failing = new OpenRouterPlanner('test-secret', undefined, async () => new Response('test-secret', { status: 401 }))
-  await assert.rejects(failing.next([], [], AbortSignal.timeout(1000)), (error: Error) => error.message === 'OpenRouter ответил HTTP 401')
+  await assert.rejects(failing.next([], [], AbortSignal.timeout(1000)), {
+    code: 'credentials',
+    message: 'OpenRouter отклонил API-ключ (HTTP 401). Проверьте OPENROUTER_API_KEY на сервере.',
+  })
 })
 
 void test('agent reserves its remaining budget for finishing instead of repeated tool attempts', async () => {

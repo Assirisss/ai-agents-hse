@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ModelError } from '../llm/errors.js'
 import { readLimitedText } from './http.js'
 
 export type ToolDefinition = { name: string; description: string; parameters: Record<string, unknown> }
@@ -52,7 +53,11 @@ export class OpenRouterPlanner implements ResearchPlanner {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}`, 'X-OpenRouter-Title': 'AI Agents HSE - Trend research' },
       body: JSON.stringify({ model: this.selectedFreeModel || this.model, messages: transport, tools: tools.map((tool) => ({ type: 'function', function: tool })), tool_choice: tools.length === 1 && ['finish_research', 'finish_chat'].includes(tools[0].name) ? { type: 'function', function: { name: tools[0].name } } : 'auto', temperature: 0, max_tokens: 1800, provider: { require_parameters: true } }),
     })
-    if (!response.ok) { await response.body?.cancel(); throw new Error(`OpenRouter ответил HTTP ${response.status}`) }
+    if (!response.ok) {
+      await response.body?.cancel()
+      if (response.status === 401) throw new ModelError('credentials', 'OpenRouter отклонил API-ключ (HTTP 401). Проверьте OPENROUTER_API_KEY на сервере.')
+      throw new Error(`OpenRouter ответил HTTP ${response.status}`)
+    }
     const envelope = z.object({ model: z.string().optional(), usage: z.object({ prompt_tokens: z.number().nonnegative().default(0), completion_tokens: z.number().nonnegative().default(0), cost: z.number().nonnegative().optional() }).optional(), choices: z.array(z.object({ message: z.object({ content: z.string().nullable().optional(), tool_calls: z.array(z.object({ id: z.string().min(1).max(200), function: z.object({ name: z.string().max(80), arguments: z.string().max(16000) }) })).max(12).optional() }) })).min(1) })
       .parse(JSON.parse(await readLimitedText(response, 128000)))
     if (this.pinFreeModel && this.model === 'openrouter/free' && !this.selectedFreeModel && envelope.model?.endsWith(':free')) this.selectedFreeModel = envelope.model

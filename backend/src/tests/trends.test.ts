@@ -157,6 +157,19 @@ void test('research concurrency is limited and releases slots after completion',
   assert.ok((await service.search(request)).trends.length)
 })
 
+void test('public demo accepts the configured origin including its port', async (context) => {
+  const app = createApp(undefined, { publicUrl: 'https://demo.example.org:8443' })
+  context.after(() => app.close())
+  for (const [origin, expected] of [
+    ['https://demo.example.org:8443', 200],
+    ['https://demo.example.org', 403],
+    ['http://demo.example.org:8443', 403],
+    ['https://other.example.org:8443', 403],
+  ] as const) {
+    assert.equal((await app.inject({ url: '/api/health', headers: { origin } })).statusCode, expected)
+  }
+})
+
 void test('HTTP API validates inputs, JSON, origins and body size', async (context) => {
   const app = createApp()
   context.after(() => app.close())

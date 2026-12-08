@@ -33,7 +33,7 @@ for (const scenario of cases) {
   const reply = await service.chat({ ...request, message: scenario.prompt })
   const pass = reply.status === 'completed' && scenario.verify(reply)
   if (pass) passed++
-  console.log(JSON.stringify({ scenario: scenario.name, pass, status: reply.status, provider: reply.provider, durationMs: Date.now() - start, tools: reply.trace.map(step => ({ tool: step.tool, status: step.status })), text: reply.text, warnings: reply.warnings }))
+  console.log(JSON.stringify({ scenario: scenario.name, pass, status: reply.status, provider: reply.provider, models: reply.metrics?.models ?? [], durationMs: Date.now() - start, tools: reply.trace.map(step => ({ tool: step.tool, status: step.status })), text: reply.text, warnings: reply.warnings }))
 }
 console.log(`Live synthetic evaluation: ${passed}/${cases.length} passed`)
 service.close()

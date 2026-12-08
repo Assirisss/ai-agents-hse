@@ -77,11 +77,11 @@ export function checkQuotes(finding: PersonalizedFinding, articles: Evidence[], 
   }
 }
 export function findingSupport(finding: PersonalizedFinding, report: TrendReport, web: WebFinding[]): FindingSupport {
-  const matches = finding.evidenceIds.flatMap((id) => {
-    const page = web.find((item) => item.id === id)
-    const article = report.articles.find((item) => item.id === id)
-    return page ? evidenceLedger({ ...report, articles: [] }, [page]) : article ? evidenceLedger({ ...report, articles: [article] }, []) : []
-  })
+  const cited = new Set(finding.evidenceIds)
+  const matches = evidenceLedger(
+    { ...report, articles: report.articles.filter(article => cited.has(article.id)) },
+    web.filter(page => cited.has(page.id)),
+  )
   const levels = new Set(matches.map((item) => item.level))
   const publishers = new Set(matches.filter((item) => item.publisher !== 'news.google.com').map((item) => item.publisher)).size
   const recentSources = matches.filter((item) => item.recent).length

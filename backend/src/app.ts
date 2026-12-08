@@ -21,6 +21,7 @@ import { registerHealthRoutes } from './health/routes.js'
 import { HealthError } from './health/schema.js'
 
 type AppOptions = {
+  publicUrl?: string
   remover?: BackgroundRemover
   wardrobePlanner?: ResearchPlanner
   vision?: WardrobeVision
@@ -34,12 +35,13 @@ type AppOptions = {
 export function createApp(service = new TrendResearchService(), options: AppOptions = {}) {
   const { remover = new RunpodBiRefNet(), wardrobePlanner, vision = new OpenRouterWardrobeVision(), planning, finance, financeChat, payments } = options
   const app = Fastify({ logger: false, bodyLimit: 8192, requestTimeout: 15000 })
+  const publicOrigin = options.publicUrl ? new URL(options.publicUrl).origin : undefined
   app.addHook('onRequest', async (request, reply) => {
-    // This development service is local-only, with same-origin access through Vite.
     if (request.headers.origin) {
       try {
         const origin = new URL(request.headers.origin)
-        if (!['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)) {
+        if (!['http:', 'https:'].includes(origin.protocol) ||
+          (!['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname) && origin.origin !== publicOrigin)) {
           return reply.code(403).send({ error: 'Недопустимый источник запроса' })
         }
       } catch { return reply.code(403).send({ error: 'Недопустимый источник запроса' }) }

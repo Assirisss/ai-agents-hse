@@ -15,6 +15,19 @@ for (const fixture of evaluationCases) void test(`Evidence evaluation: ${fixture
   if (!fixture.sufficient) assert.ok(quality.gaps.length > 0)
 })
 
+void test('syndicated copies count once in the evidence for a finding', () => {
+  const report = evaluationReport()
+  const first = evaluationPage('first')
+  const copy = evaluationPage('copy', { title: first.title })
+  const independent = evaluationPage('independent')
+  const web = [first, copy, independent]
+  const finding = { title: 'Agents', summary: 'Summary', whyRelevant: 'Research', evidenceIds: [first.id, copy.id] }
+  const support = findingSupport(finding, report, web)
+  assert.equal(support.publishers, 1)
+  assert.equal(support.recentSources, 1)
+  assert.equal(findingSupport({ ...finding, evidenceIds: web.map(page => page.id) }, report, web).publishers, 2)
+})
+
 void test('quotes must occur in actually read text, and belong to the cited finding', () => {
   const report = evaluationReport()
   const page = evaluationPage()

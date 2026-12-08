@@ -19,3 +19,5 @@ venv
 services/birefnet/.flash
 services/birefnet/.build
 services/birefnet/artifact.tar.gz
+
+course-materials/
