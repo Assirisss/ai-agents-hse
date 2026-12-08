@@ -13,6 +13,8 @@ import { WardrobeAgentError, WardrobeAgentService } from './wardrobe/agent.js'
 import { registerWardrobeAgentRoutes } from './wardrobe/agent-routes.js'
 import type { ResearchPlanner } from './trends/planner.js'
 import { OpenRouterWardrobeVision, type WardrobeVision } from './wardrobe/vision.js'
+import { registerWardrobeWeatherRoutes, WardrobeWeatherService } from './wardrobe/weather.js'
+import { registerSecondBrainRoutes, SecondBrainWardrobe } from './wardrobe/secondbrain.js'
 import { PlanningError } from './planning/schema.js'
 import { registerPlanningRoutes } from './planning/routes.js'
 import type { PlanningService } from './planning/service.js'
@@ -25,6 +27,8 @@ type AppOptions = {
   remover?: BackgroundRemover
   wardrobePlanner?: ResearchPlanner
   vision?: WardrobeVision
+  weather?: WardrobeWeatherService
+  secondBrain?: SecondBrainWardrobe
   planning?: PlanningService
   finance?: FinanceService
   financeChat?: FinanceChatService
@@ -56,6 +60,8 @@ export function createApp(service = new TrendResearchService(), options: AppOpti
     service.memory.saveModuleContext('default', { module: 'wardrobe', source: 'Сводка из чата гардероба', facts })
   })
   registerWardrobeAgentRoutes(app, stylist, vision)
+  registerWardrobeWeatherRoutes(app, options.weather ?? new WardrobeWeatherService())
+  registerSecondBrainRoutes(app, options.secondBrain ?? new SecondBrainWardrobe())
   app.register(async (scope) => registerFinanceRoutes(scope, finance, financeChat, payments))
   if (planning) {
     registerPlanningRoutes(app, planning)

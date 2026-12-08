@@ -54,6 +54,8 @@ export type WardrobeChatRequest = {
   attachments?: { id: string; name: string; processing: 'original' | 'background-removed' }[]
   currentImageIds?: string[]
   turnId?: string
+  /** Real weather and calendar of `today`, so the stylist can dress for the day. */
+  dayContext?: { city?: string; weather?: string; events: { time: string; title: string }[] }
 }
 export type WardrobeAgentCapabilities = { configured: boolean; provider: string | null; tools: string[]; vision?: { configured: boolean; provider: string | null } }
 export type WardrobeAgentProgress = { phase: 'thinking' | 'tool' | 'queued' | 'running'; tool?: string; status: 'started' | 'ok' | 'error' }

@@ -55,6 +55,10 @@ export type GarmentPhoto = {
 export type Garment = GarmentDraft & {
   id: string
   photo: GarmentPhoto
+  /** Purchase price in kopecks; used for cost per wear. */
+  priceMinor?: number | null
+  /** Where an imported garment came from, so a repeated import does not duplicate it. */
+  source?: { kind: 'secondbrain'; id: number }
   createdAt: string
   updatedAt: string
 }
@@ -62,7 +66,9 @@ export type Garment = GarmentDraft & {
 /** Coordinates and size are percentages of a board with a 4:5 aspect ratio. */
 export type OutfitLayer = { garmentId: string; x: number; y: number; size: number }
 export type OutfitDraft = { name: string; notes: string; layers: OutfitLayer[] }
-export type Outfit = OutfitDraft & { id: string; createdAt: string; updatedAt: string }
+export type Outfit = OutfitDraft & { id: string; createdAt: string; updatedAt: string; favorite?: boolean }
+/** One outfit planned for a calendar day. */
+export type WardrobePlan = { date: string; outfitId: string; createdAt: string }
 export type WearEvent = {
   id: string
   date: string
@@ -98,6 +104,11 @@ export interface WardrobeRepository {
   readonly namespace: string
   list(): Promise<Garment[]>
   save(garment: Garment): Promise<void>
+  /** Adds garments whose ids are not in the catalogue yet; returns how many were added. */
+  addMany(garments: Garment[]): Promise<number>
+  listPlans(): Promise<WardrobePlan[]>
+  /** `null` clears the plan for that day. */
+  setPlan(date: string, outfitId: string | null): Promise<void>
   remove(id: string): Promise<void>
   listOutfits(): Promise<Outfit[]>
   saveOutfit(outfit: Outfit): Promise<void>

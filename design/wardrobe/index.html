@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Graphite · Гардероб — макет</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Prata&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="gx" aria-label="Graphite">
+      <div class="gx-brand"><span class="gx-dot"></span>Личный ассистент</div>
+      <nav class="gx-nav" aria-label="Разделы ассистента">
+        <a class="gx-link">
+          <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>Дела и календарь</a>
+        <a class="gx-link">
+          <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 14h2"/></svg>Финансы</a>
+        <a class="gx-link">
+          <svg viewBox="0 0 24 24"><path d="M5 19 19 5M7 9l-3 3M17 15l3-3M9 7l2-2M13 19l2-2"/></svg>Спорт и питание</a>
+        <a class="gx-link is-active" aria-current="page">
+          <svg viewBox="0 0 24 24"><path d="M12 7a2 2 0 1 1 2-2M12 7v2l9 6v2H3v-2l9-6"/></svg>Гардероб</a>
+      </nav>
+      <div class="gx-sep"></div>
+      <div class="gx-label">Инструменты</div>
+      <a class="gx-link"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>Поиск трендов</a>
+      <div class="gx-foot"><span>Учебный проект</span><span>v0.3 · макет</span></div>
+    </aside>
+
+    <main class="wd">
+      <header class="wd-head">
+        <div class="wd-title">
+          <span class="kicker">Личное пространство · Graphite</span>
+          <h1 class="display">Гардероб</h1>
+        </div>
+        <nav class="wd-tabs" role="tablist" aria-label="Разделы гардероба">
+          <button role="tab" data-tab="today">Сегодня</button>
+          <button role="tab" data-tab="closet">Вещи</button>
+          <button role="tab" data-tab="looks">Образы</button>
+        </nav>
+        <div class="wd-actions">
+          <button class="btn btn-ghost" data-action="open-add">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Добавить вещи
+          </button>
+        </div>
+      </header>
+      <section id="view" class="view" aria-live="polite"></section>
+    </main>
+  </div>
+
+  <button class="orb" data-action="toggle-stylist" aria-label="Открыть стилиста">
+    <span class="orb-spark">✦</span>
+    <span class="orb-text">Спросить стилиста</span>
+    <kbd>⌘K</kbd>
+  </button>
+
+  <aside id="stylist" class="stylist" aria-label="Стилист" aria-hidden="true"></aside>
+  <aside id="sheet" class="sheet" aria-hidden="true"></aside>
+  <div id="scrim" class="scrim" data-action="close-overlays"></div>
+  <div id="modal" class="modal" aria-hidden="true"></div>
+  <div id="toasts" class="toasts" role="status"></div>
+  <input id="file-input" type="file" accept="image/*" multiple hidden>
+
+  <script src="garments.js"></script>
+  <!-- Реальный гардероб (локально, папка real/ в .gitignore). Без неё макет показывает демо-вещи. -->
+  <script src="real/items.js" onerror="this.remove()"></script>
+  <script src="real/looks.js" onerror="this.remove()"></script>
+  <script src="app.js"></script>
+</body>
+</html>

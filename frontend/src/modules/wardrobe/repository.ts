@@ -1,4 +1,4 @@
-import type { Garment, Outfit, WardrobeRepository, WearEvent, WishlistItem } from './types'
+import type { Garment, Outfit, WardrobePlan, WardrobeRepository, WearEvent, WishlistItem } from './types'
 import { arrangeOutfitLayers, combinationKey, validateOutfit, validateWearDate } from './outfitDomain'
 import { validateGarment, validateWishlist } from './wishlistDomain'
 
@@ -12,11 +12,12 @@ export function createBrowserWardrobeRepository(databaseName: string): WardrobeR
     if (!connection) {
       connection = new Promise<IDBDatabase>((resolve, reject) => {
         let abandoned = false
-        const request = indexedDB.open(databaseName, 4)
+        const request = indexedDB.open(databaseName, 5)
         request.onupgradeneeded = () => {
           for (const name of [storeName, 'outfits', 'wearEvents', 'wishlist', 'agentActions']) {
             if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name, { keyPath: 'id' })
           }
+          if (!request.result.objectStoreNames.contains('plans')) request.result.createObjectStore('plans', { keyPath: 'date' })
         }
         request.onsuccess = () => {
           const database = request.result
@@ -76,8 +77,39 @@ export function createBrowserWardrobeRepository(databaseName: string): WardrobeR
         throw cause
       }
     },
+    async addMany(items) {
+      const validated = items.map(validateGarment)
+      return withOutfitData<number>((transaction, done) => {
+        const store = transaction.objectStore(storeName)
+        const request = store.getAllKeys()
+        request.onsuccess = () => {
+          const existing = new Set(request.result as string[])
+          const fresh = validated.filter(item => !existing.has(item.id))
+          for (const item of fresh) store.add(item)
+          done(fresh.length)
+        }
+      }, [storeName]).catch(cause => {
+        if (cause instanceof DOMException && cause.name === 'QuotaExceededError') throw new Error('В браузере закончилось место для фотографий.')
+        throw cause
+      })
+    },
     async remove(id) {
       await transact('readwrite', store => store.delete(id))
+    },
+    async listPlans() {
+      return transact<WardrobePlan[]>('readonly', store => store.getAll(), 'plans')
+    },
+    async setPlan(date, outfitId) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Некорректная дата плана.')
+      if (outfitId === null) { await transact('readwrite', store => store.delete(date), 'plans'); return }
+      await withOutfitData<void>((transaction, done, fail) => {
+        const outfit = transaction.objectStore('outfits').get(outfitId)
+        outfit.onsuccess = () => {
+          if (!outfit.result) { fail(new Error('Образ больше не существует.')); return }
+          transaction.objectStore('plans').put({ date, outfitId, createdAt: new Date().toISOString() } satisfies WardrobePlan)
+          done(undefined)
+        }
+      }, ['outfits', 'plans'])
     },
     async listOutfits() {
       const items = await transact<Outfit[]>('readonly', store => store.getAll(), 'outfits')

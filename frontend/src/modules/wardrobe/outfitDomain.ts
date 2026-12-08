@@ -1,18 +1,13 @@
+import { arrangeLook } from './looks'
 import type { Garment, OutfitDraft, OutfitLayer, WearEvent } from './types'
 
 export const MAX_OUTFIT_ITEMS = 20
 export const MIN_LAYER_SIZE = 15
 export const MAX_LAYER_SIZE = 65
 
+/** Kept for the stylist and older callers: the role-based collage layout. */
 export function arrangeOutfitLayers(ids: string[], garments: Garment[]): OutfitLayer[] {
-  const catalog = new Map(garments.map(garment => [garment.id, garment]))
-  const positions = [[5, 5], [48, 35], [4, 60], [63, 4]]
-  return [...new Set(ids)].filter(id => catalog.has(id)).slice(0, MAX_OUTFIT_ITEMS).map((garmentId, index) => {
-    const category = catalog.get(garmentId)!.category
-    const size = ['shoes', 'accessories', 'bags'].includes(category) ? 28 : 43
-    const [x, y] = positions[index % positions.length]
-    return fitLayer({ garmentId, x, y, size })
-  })
+  return arrangeLook(ids, garments)
 }
 
 export function localDate(date = new Date()): string {

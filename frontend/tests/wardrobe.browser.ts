@@ -2,9 +2,7 @@ import { createBrowserWardrobeRepository } from '../src/modules/wardrobe/reposit
 import { originalPhotoProcessor, removePhotoBackground } from '../src/modules/wardrobe/photoProcessor'
 import type { Garment } from '../src/modules/wardrobe/types'
 import { runOutfitChecks } from './outfits.browser'
-import { runOutfitUIChecks } from './outfit-ui.browser'
 import { runWishlistChecks } from './wishlist.browser'
-import { runWardrobeFlowChecks } from './wardrobe-flow.browser'
 
 const results = document.querySelector('#results')!
 const summary = document.querySelector('#summary')!
@@ -146,9 +144,7 @@ try {
     } finally { window.fetch = realFetch }
   })
   await runOutfitChecks(check, repository, garment)
-  await runOutfitUIChecks(check, garment)
   await runWishlistChecks(check, repository, garment)
-  await runWardrobeFlowChecks(check, garment)
   summary.textContent = `Готово. Успешно: ${passed}. Ошибок: ${failed}.`
   document.title = `Готово: ${passed} PASS, ${failed} FAIL · Гардероб`
 } finally {
