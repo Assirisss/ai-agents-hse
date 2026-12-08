@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101113">
+  <title>Graphite · Дела и календарь</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">К содержимому</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="monogram" aria-hidden="true"><i></i><i></i><i></i></span><strong>Graphite</strong></div>
+      <nav id="navigation" aria-label="Разделы ассистента"></nav>
+      <div class="sidebar-foot"><span class="device-dot"></span>Локальный прототип</div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div class="page">
+        <header class="topline"><span>Личный ассистент <b aria-hidden="true">/</b> <span id="section-name"></span></span><button id="guide" type="button">О шаблоне</button></header>
+        <div id="workspace"></div>
+      </div>
+    </main>
+  </div>
+  <dialog id="modal" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
+  <div id="feedback" role="status" aria-live="polite"></div>
+</body>
+</html>
