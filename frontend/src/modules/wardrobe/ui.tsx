@@ -99,3 +99,6 @@ export function useToasts() {
 export function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) => void }) {
   return <div className="w-toasts" role="status" aria-live="polite">{toasts.map(toast => <div key={toast.id} className="w-toast"><span>{toast.text}</span>{toast.action ? <button onClick={() => { toast.action!.run(); dismiss(toast.id) }}>{toast.action.label}</button> : null}</div>)}</div>
 }
+
+/** Only web links may become an href: stored or model-provided URLs could carry javascript: and similar schemes. */
+export const isSafeLink = (url: string) => { try { return ['https:', 'http:'].includes(new URL(url).protocol) } catch { return false } }

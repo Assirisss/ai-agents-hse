@@ -4,7 +4,7 @@ import { completeLook, daysBetween } from './looks'
 import { useWardrobe } from './store'
 import { categories, priorities } from './types'
 import type { Category, Garment, WishlistDraft, WishlistItem } from './types'
-import { CATEGORY_LABEL, CATEGORY_ORDER, Icon, Studio, Swatch, plural, rub } from './ui'
+import { CATEGORY_LABEL, CATEGORY_ORDER, Icon, Studio, Swatch, plural, rub, isSafeLink } from './ui'
 import { parsePrice } from './wishlistDomain'
 
 type Segment = 'items' | 'wish' | 'stats'
@@ -119,7 +119,7 @@ function Wishlist() {
       <div className="w-wish-body">
         <div className="w-wish-top"><span className="w-mono">{categories[item.category]}</span><span className={`w-prio w-prio--${item.priority === 'high' ? 'hi' : item.priority === 'normal' ? 'mid' : 'lo'}`}>{priorities[item.priority]}</span></div>
         <h3 className="w-display w-wish-name">{item.name}</h3>
-        <div className="w-wish-price">{item.priceMinor ? rub(item.priceMinor) : 'Цена не указана'}{item.url ? <> · <a className="w-link" href={item.url} target="_blank" rel="noopener noreferrer">магазин ↗</a></> : null}</div>
+        <div className="w-wish-price">{item.priceMinor ? rub(item.priceMinor) : 'Цена не указана'}{item.url && isSafeLink(item.url) ? <> · <a className="w-link" href={item.url} target="_blank" rel="noopener noreferrer">магазин ↗</a></> : null}</div>
         {item.notes ? <div className="w-wish-fit"><span className="w-spark">✦</span><span>{item.notes}</span></div> : null}
         <div className="w-wish-actions">
           <button className="w-btn w-btn-primary w-btn-sm" onClick={() => s.openAdd({ purchase: item })}>Купил</button>

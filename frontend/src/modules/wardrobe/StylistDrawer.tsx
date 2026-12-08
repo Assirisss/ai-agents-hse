@@ -14,9 +14,8 @@ import { originalPhotoProcessor, PHOTO_ACCEPT } from './photoProcessor'
 import { useWardrobe } from './store'
 import { categories, colors, seasons } from './types'
 import type { GarmentPhoto } from './types'
-import { BlobImage, Board, Icon, rub } from './ui'
+import { BlobImage, Board, Icon, rub, isSafeLink } from './ui'
 
-const isSafeLink = (url: string) => { try { return ['https:', 'http:'].includes(new URL(url).protocol) } catch { return false } }
 
 export default function StylistDrawer({ open, prompt, onClose }: { open: boolean; prompt: { text: string; nonce: number } | null; onClose: () => void }) {
   const s = useWardrobe()
