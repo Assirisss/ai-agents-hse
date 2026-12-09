@@ -91,7 +91,7 @@ export type OrchestratorAskRequest = {
   /** Last messages of the website transcript, at most 12. */
   history?: OrchestratorHistoryMessage[]
   conversationId?: string
-  pendingDrafts?: { domain: 'planning' | 'finance'; id: string }[]
+  pendingDrafts?: { domain: 'planning' | 'finance' | 'health'; id: string }[]
   /** rules routes without the coordinator model. A section may still use its model. */
   mode?: 'auto' | 'rules'
 }
@@ -112,7 +112,7 @@ export type DelegationStep = {
 
 /** A pending change proposed by a domain agent. Saving happens only in the owning section. */
 export type PendingDraft = {
-  domain: 'planning' | 'finance'
+  domain: 'planning' | 'finance' | 'health'
   id: string
   title: string
   /** Where the user confirms it. */

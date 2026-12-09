@@ -74,10 +74,13 @@ export function createApp(trends?: TrendResearchService, options: AppOptions = {
   })
   app.addHook('onSend', async (_request, reply) => { if (!reply.hasHeader('Cache-Control')) reply.header('Cache-Control', 'no-store') })
   app.get('/api/health', async () => ({ status: 'ok' }))
-  if (options.health) registerHealthRoutes(app, options.health)
   registerTrendRoutes(app, service)
   const research = options.research || new ResearchService(new KnowledgeStore(':memory:'), { trends: service.memory, collector: service.collector, planner: service.conversationPlanner(),
     modules: moduleSources({ planning: planning?.store, finance: finance?.store, health: options.health?.store, trends: service.memory }) })
+  if (options.health) {
+    options.health.coach.research = research
+    registerHealthRoutes(app, options.health)
+  }
   if (options.research) {
     if (planning) planning.research = research
     if (financeChat) financeChat.research = research

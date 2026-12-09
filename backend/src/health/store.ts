@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, chmodSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { HealthCollection, HealthEntityMap, HealthSettings, HealthState } from '../../../shared/health.js'
+import type { CoachDraft } from '../../../shared/health-agent.js'
 import { HealthError } from './schema.js'
 
 type RecordValue = { id: string }
@@ -25,7 +26,7 @@ export class HealthStore {
     if (path !== ':memory:') chmodSync(path, 0o600)
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;')
     const version = Number(this.db.prepare('PRAGMA user_version').get()!.user_version)
-    if (version > 2) { this.db.close(); throw new Error('База спорта создана более новой версией приложения') }
+    if (version > 3) { this.db.close(); throw new Error('База спорта создана более новой версией приложения') }
     if (version === 0) this.transaction(() => this.db.exec(`
       CREATE TABLE profiles (id TEXT PRIMARY KEY, settings TEXT);
       CREATE TABLE records (profile TEXT NOT NULL REFERENCES profiles(id), kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(profile,kind,id));
@@ -35,6 +36,21 @@ export class HealthStore {
     if (version < 2) this.transaction(() => this.db.exec(`
       CREATE TABLE ai_usage (month TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0);
       PRAGMA user_version=2;`))
+    if (version < 3) this.transaction(() => this.db.exec(`
+      CREATE TABLE coach_drafts (profile TEXT NOT NULL REFERENCES profiles(id), id TEXT NOT NULL, payload TEXT NOT NULL,
+        saved_id TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (profile,id));
+      PRAGMA user_version=3;`))
+  }
+  saveDraft(profile: string, draft: CoachDraft) {
+    this.db.prepare('INSERT INTO coach_drafts(profile,id,payload,created_at) VALUES(?,?,?,?)').run(profile, draft.id, JSON.stringify(draft), Date.now())
+    return draft
+  }
+  draft(profile: string, id: string): CoachDraft | null {
+    const row = this.db.prepare('SELECT payload,saved_id FROM coach_drafts WHERE profile=? AND id=?').get(profile, id)
+    return row ? { ...JSON.parse(String(row.payload)), savedId: row.saved_id } : null
+  }
+  markDraftSaved(profile: string, id: string, recordId: string) {
+    this.db.prepare('UPDATE coach_drafts SET saved_id=? WHERE profile=? AND id=?').run(recordId, profile, id)
   }
   close() { if (!this.closed) { this.closed = true; this.db.close() } }
   aiUsage(month = new Date().toISOString().slice(0, 7)) {

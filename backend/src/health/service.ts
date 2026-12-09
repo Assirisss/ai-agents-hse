@@ -4,11 +4,15 @@ import { HealthStore } from './store.js'
 import { exerciseSchema, productSchema, workoutSchema, templateSchema, mealSchema, wellbeingSchema, settingsSchema, HealthError } from './schema.js'
 import { prepareMealPhoto } from './photos.js'
 import { UnavailableHealthAssistant, type HealthAssistant } from './ai.js'
+import type { ResearchPlanner } from '../trends/planner.js'
+import { HealthCoach } from './coach.js'
 import { healthAiInputSchema } from './ai-schema.js'
 
 export class HealthService {
   private readonly active = new Set<AbortController>()
-  constructor(readonly store: HealthStore, readonly assistant: HealthAssistant = new UnavailableHealthAssistant(), private readonly monthlyLimit = 100) {
+  readonly coach: HealthCoach
+  constructor(readonly store: HealthStore, readonly assistant: HealthAssistant = new UnavailableHealthAssistant(), private readonly monthlyLimit = 100, planner?: ResearchPlanner) {
+    this.coach = new HealthCoach(this, planner)
     if (!Number.isInteger(monthlyLimit) || monthlyLimit < 0 || monthlyLimit > 10000) throw new Error('HEALTH_AI_MONTHLY_REQUEST_LIMIT должен быть целым числом от 0 до 10000')
   }
   close() { for (const controller of this.active) controller.abort(); this.store.close() }
@@ -16,16 +20,39 @@ export class HealthService {
   async assist(profile: string, operation: HealthAiOperation, body: unknown, signal: AbortSignal) {
     if (!this.assistant.configured) return this.assistant.run(operation)
     const input = healthAiInputSchema.parse({ ...(body && typeof body === 'object' && !Array.isArray(body) ? body : {}), operation })
+    return this.withAi(signal, (active, beforeSubmit) => this.assistant.run(operation, {
+      input, state: this.store.state(profile), signal: active, beforeSubmit,
+    }))
+  }
+  async withAi<T>(signal: AbortSignal, work: (signal: AbortSignal, beforeSubmit: () => void) => Promise<T>) {
+    signal.throwIfAborted()
     if (this.active.size) throw new HealthError('Уже выполняется AI-запрос. Дождитесь его окончания или отмените.', 429)
     const controller = new AbortController()
     this.active.add(controller)
-    try { return await this.assistant.run(operation, { input, state: this.store.state(profile), signal: AbortSignal.any([signal, controller.signal]), beforeSubmit: () => this.store.reserveAiRequest(this.monthlyLimit) }) }
+    const active = AbortSignal.any([signal, controller.signal])
+    try { return await work(active, () => { active.throwIfAborted(); this.store.reserveAiRequest(this.monthlyLimit) }) }
     finally { this.active.delete(controller) }
   }
-  async save(profile: string, kind: HealthCollection, body: unknown, id?: string): Promise<unknown> {
+  async save(profile: string, kind: HealthCollection, body: unknown, id?: string, draftId?: string): Promise<unknown> {
     this.store.ensureProfile(profile)
     if (id) this.store.require(profile, kind, id)
     const key = id ?? randomUUID()
+    const commit = <T extends { id: string }>(write: () => T): T => {
+      if (!draftId) return write()
+      return this.store.transaction(() => {
+        const draft = this.store.draft(profile, draftId)
+        if (!draft || id || draft.kind !== kind) throw new HealthError('Черновик не найден.', 404)
+        if (draft.savedId) return this.store.require<T>(profile, kind, draft.savedId)
+        const record = write()
+        this.store.markDraftSaved(profile, draftId, record.id)
+        return record
+      })
+    }
+    if (draftId) {
+      const draft = this.store.draft(profile, draftId)
+      if (!draft || id || draft.kind !== kind) throw new HealthError('Черновик не найден.', 404)
+      if (draft.savedId) return this.store.require(profile, kind, draft.savedId)
+    }
     if (kind === 'exercises') return this.store.save(profile, kind, { ...exerciseSchema.parse(body), id: key })
     if (kind === 'products') return this.store.save(profile, kind, { ...productSchema.parse(body), id: key })
     if (kind === 'wellbeing') {
@@ -44,12 +71,12 @@ export class HealthService {
         return { ...entry, exercise }
       })
       const { source: _source, ...record } = value
-      return this.store.save(profile, kind, { ...record, entries, id: key })
+      return commit(() => this.store.save(profile, kind, { ...record, entries, id: key }))
     }
     const value = mealSchema.parse(body)
     // Image decoding is the only asynchronous work; read current snapshots after it completes.
     const photo = typeof value.photo === 'string' ? await prepareMealPhoto(value.photo) : value.photo
-    return this.store.transaction(() => {
+    const write = () => {
       const previous = id ? this.store.require<Meal>(profile, 'meals', id) : null
       const items = value.items.map(item => {
         const snapshot = previous?.items.find(old => old.id === item.id && old.productId === item.productId)
@@ -61,7 +88,8 @@ export class HealthService {
       this.store.save(profile, kind, record)
       if (photo !== undefined) this.store.savePhoto(profile, key, photo)
       return record
-    })
+    }
+    return draftId ? commit(write) : this.store.transaction(write)
   }
   settings(profile: string, body: unknown) {
     this.store.ensureProfile(profile)

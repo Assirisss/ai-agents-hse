@@ -26,7 +26,7 @@ function landingSection() {
 
 function readRoute() {
   const section = initialSection(sectionIds, landingSection(), { trends: 'research' })
-  const draftId = ['planning', 'finance'].includes(section) ? new URLSearchParams(location.search).get('draftId') ?? undefined : undefined
+  const draftId = ['planning', 'finance', 'health'].includes(section) ? new URLSearchParams(location.search).get('draftId') ?? undefined : undefined
   return { section, draftId, stylist: undefined as StylistPrompt | undefined }
 }
 
@@ -66,7 +66,8 @@ export default function App() {
             <div className="screen">{
               id === 'planning' ? <PlanningPage draftId={active === id ? route.draftId : undefined} /> :
               id === 'finance' ? <FinancePage draftId={active === id ? route.draftId : undefined} /> :
-              id === 'wardrobe' ? <WardrobePage stylistRequest={active === id ? route.stylist : undefined} /> : <Page />
+              id === 'wardrobe' ? <WardrobePage stylistRequest={active === id ? route.stylist : undefined} /> :
+              id === 'health' ? <HealthPage draftId={active === id ? route.draftId : undefined} /> : <Page />
             }</div>
           </Activity>
         ))}

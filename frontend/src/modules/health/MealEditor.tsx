@@ -6,11 +6,11 @@ import { ProductFields } from './CatalogEditors'
 import { EditorDialog, NutritionCards } from './ui'
 import { blankProduct, errorMessage, fmt, mealLabels, uid } from './format'
 
-export type MealEditorSeed = { name: string; date: string; note: string; items: MealItem[]; photo: string }
-export default function MealEditor({ meal, seed, date, products, onClose, onSaved }: { meal: Meal | null; seed?: MealEditorSeed; date: string; products: Product[]; onClose: () => void; onSaved: () => Promise<void> }) {
+export type MealEditorSeed = { name: string; date: string; note: string; items: MealItem[]; photo?: string; kind?: MealKind }
+export default function MealEditor({ meal, seed, date, products, onClose, onSaved, coachDraftId }: { meal: Meal | null; seed?: MealEditorSeed; coachDraftId?: string; date: string; products: Product[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const [name, setName] = useState(meal?.name ?? seed?.name ?? '')
   const [day, setDay] = useState(meal?.date ?? seed?.date ?? date)
-  const [kind, setKind] = useState<MealKind>(meal?.kind ?? 'breakfast')
+  const [kind, setKind] = useState<MealKind>(meal?.kind ?? seed?.kind ?? 'breakfast')
   const [note, setNote] = useState(meal?.note ?? seed?.note ?? '')
   const [items, setItems] = useState<MealItem[]>(() => structuredClone(meal?.items ?? seed?.items ?? []))
   const [catalog, setCatalog] = useState(products)
@@ -53,7 +53,10 @@ export default function MealEditor({ meal, seed, date, products, onClose, onSave
     if (reading || savingProduct) throw new Error('Дождитесь загрузки фотографии или сохранения продукта')
     if (newProduct) throw new Error('Сохраните новый продукт или закройте его форму')
     if (!items.length) throw new Error('Добавьте хотя бы один продукт')
-    await healthApi.save('meals', { name: name.trim() || mealLabels[kind], date: day, kind, note, items, photo }, meal?.id); await onSaved()
+    const input = { name: name.trim() || mealLabels[kind], date: day, kind, note, items, photo }
+    if (coachDraftId) await healthApi.confirmDraft(coachDraftId, input)
+    else await healthApi.save('meals', input, meal?.id)
+    await onSaved()
   }} onDelete={meal ? async () => { await healthApi.remove('meals', meal.id); await onSaved() } : undefined}>
     <div className="sp-fields"><label>Дата<input type="date" required value={day} onChange={e => setDay(e.target.value)} /></label><label>Приём пищи<select value={kind} onChange={e => setKind(e.target.value as MealKind)}>{Object.entries(mealLabels).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label></div><label>Название · необязательно<input maxLength={120} value={name} onChange={e => setName(e.target.value)} placeholder={mealLabels[kind]} /></label>
     <section className="sp-photo-section">{preview ? <img src={preview} alt="Фото приёма пищи" /> : <div className="sp-photo-placeholder">Фото блюда</div>}<div><h3>Добавьте фотографию</h3><p className="sp-hint">Фото сохранится в дневнике. Для распознавания откройте вкладку «Тренер»; выбор файла сам по себе не отправляет его модели.</p><label className="sp-file">{reading ? 'Чтение…' : preview ? 'Заменить фото' : 'Выбрать фото'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={reading} onChange={e => { void readPhoto(e.target.files?.[0]); e.target.value = '' }} /></label>{preview && <button className="sp-text" type="button" onClick={() => { photoRequest.current++; setReading(false); setPhoto(null) }}>Убрать фото</button>}<p className="sp-hint">JPEG, PNG, WebP · до 6 МиБ</p></div></section>

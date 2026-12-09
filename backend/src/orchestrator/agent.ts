@@ -57,6 +57,9 @@ export class OrchestratorService extends BriefingService {
       if (domain === 'planning') {
         const draft = this.dependencies.planning?.store.draft(profile, id)
         if (draft) return { domain, id, title: draft.items.map(item => item.title).join(', ') || draft.text, confirmIn: titles.planning }
+      } else if (domain === 'health') {
+        const draft = this.dependencies.health?.store.draft(profile, id)
+        if (draft && !draft.savedId) return { domain, id, title: draft.kind === 'workouts' ? draft.workout.name : draft.food.name, confirmIn: titles.health }
       } else {
         const draft = await this.dependencies.financeChat?.pendingDraft(profile, id)
         if (draft) return { domain, id, title: draft.description || 'Черновик операции', confirmIn: 'Финансы → Черновики и чеки' }
@@ -76,7 +79,17 @@ export class OrchestratorService extends BriefingService {
       const domain = toolDomain(tool.name)
       return !domain || enabled.includes(domain)
     })
+    const healthDraftId = [...(pendingDrafts ?? [])].reverse().find(ref => {
+      if (ref.domain !== 'health') return false
+      const draft = this.dependencies.health?.store.draft(profile, ref.id)
+      return draft && !draft.savedId
+    })?.id
     const route = routeMessage(message)
+    if (healthDraftId && route.intent === 'ask' && !route.domains.length &&
+      /^(?:давай|лучше|поменяй|сделай|замени).{0,80}(?:дома|зале|минут|подход|бег|ходьб)|^на \d+ минут/iu.test(message)) {
+      route.domains = ['health']
+      route.confident = true
+    }
     const trace: TurnTrace = { runId: randomUUID(), route: 'rules', coordinatorModel: null, fallbackReason: null,
       usage: emptyUsage(), coordinator: emptyUsage(), steps: [], durationMs: 0 }
     const reply: OrchestratorReply = { id: trace.runId, message, route: 'rules', answer: '', modelSafeAnswer: '', notes: [],
@@ -95,7 +108,7 @@ export class OrchestratorService extends BriefingService {
       const remaining = workUntil - Date.now()
       if (remaining <= 0) throw new DOMException(deadlineNote, 'TimeoutError')
       // A stylist turn with web product search runs longer than an ordinary section answer.
-      const childMs = runtime.childMs ?? (tool === 'ask_wardrobe' && wantsTrends(message) ? 140_000 : 65_000)
+      const childMs = runtime.childMs ?? (tool === 'ask_health' || (tool === 'ask_wardrobe' && wantsTrends(message)) ? 145_000 : 65_000)
       const child = AbortSignal.any([signal, AbortSignal.timeout(Math.min(childMs, remaining))])
       const domain = toolDomain(tool) ?? 'orchestrator'
       const step = { id: randomUUID(), tool, domain, request: requestText(raw, message) } as const
@@ -105,7 +118,7 @@ export class OrchestratorService extends BriefingService {
       try {
         if (domain !== 'orchestrator' && !enabled.includes(domain)) throw new OrchestratorError('Раздел отключён в настройках.')
         result = await within(executeTool(tool, raw, { store: this.store, services: this.dependencies, profile, date, signal: child,
-          original: message, history, conversationId, briefing }), child)
+          original: message, history, conversationId, healthDraftId, briefing }), child)
         if (result.draft && !reply.drafts.some(d => d.domain === result.draft!.domain && d.id === result.draft!.id)) {
           reply.drafts.push(result.draft)
           this.invalidate(profile)
@@ -195,7 +208,7 @@ export class OrchestratorService extends BriefingService {
     reply.modelSafeAnswer = reply.answer || renderResults(true) || fallback
     if (!reply.answer) reply.answer = renderResults(false) || fallback
     else if (reply.route === 'agent') {
-      for (const { result } of results) if (result.privateResearch) reply.answer += '\n\nИсследования\n' + result.text
+      for (const { tool, result } of results) if (result.privateResearch) reply.answer += '\n\n' + titles[toolDomain(tool) ?? 'research'] + '\n' + result.text
     }
     for (const draft of reply.drafts) {
       const instruction = 'Подтвердите в разделе «' + draft.confirmIn + '».'

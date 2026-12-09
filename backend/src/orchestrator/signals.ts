@@ -17,7 +17,7 @@ export interface SignalServices {
   planning?: Pick<PlanningService, 'store' | 'brief' | 'ask'>
   finance?: Pick<FinanceService, 'stats'>
   payments?: Pick<PaymentService, 'list'>
-  health?: Pick<HealthService, 'store' | 'assist'>
+  health?: Pick<HealthService, 'store' | 'coach'>
   wardrobeStore?: Pick<WardrobeStore, 'garments' | 'plans' | 'outfits' | 'wears' | 'wishlist'>
   weather?: Pick<WardrobeWeatherService, 'forecast'>
   research?: Pick<ResearchService, 'history' | 'research' | 'trendMemory'>

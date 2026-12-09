@@ -1,7 +1,8 @@
 import { RunpodHealthAssistant, UnavailableHealthAssistant, type HealthAssistant } from './ai.js'
+import { RunpodPlanner } from '../llm/runpod.js'
 import { HEALTH_MODEL, HealthRunpodCompletion } from './runpod.js'
 
-type HealthAiConfiguration = { assistant: HealthAssistant; monthlyLimit: number; warning: string | null }
+type HealthAiConfiguration = { assistant: HealthAssistant; monthlyLimit: number; planner?: RunpodPlanner; warning: string | null }
 
 /** Resolve once at startup; invalid optional AI settings must not disable the diary. */
 export function healthAiConfiguration(env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch): HealthAiConfiguration {
@@ -21,8 +22,10 @@ export function healthAiConfiguration(env: NodeJS.ProcessEnv = process.env, fetc
     warning: `Спортивный AI отключён. ${invalid.join('; ')}`,
   }
   if (!endpoint) return { assistant: new UnavailableHealthAssistant(), monthlyLimit, warning: null }
+  const completion = new HealthRunpodCompletion(endpoint, key!, env.HEALTH_RUNPOD_MODEL?.trim() || HEALTH_MODEL, fetcher)
   return {
-    assistant: new RunpodHealthAssistant(new HealthRunpodCompletion(endpoint, key!, env.HEALTH_RUNPOD_MODEL?.trim() || HEALTH_MODEL, fetcher)),
+    assistant: new RunpodHealthAssistant(completion),
+    planner: new RunpodPlanner(endpoint, key!, completion.model, fetcher),
     monthlyLimit,
     warning: null,
   }

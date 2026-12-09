@@ -66,7 +66,7 @@ const financial = await setupFinance(process.env, planning)
 if (financial?.bot) registerSharedFinance(telegram, financial.bot, financial.telegramPort, (chatId) => Boolean(planningStore.chatProfile(chatId)))
 const healthConfig = healthAiConfiguration()
 if (healthConfig.warning) console.warn(healthConfig.warning)
-const health = new HealthService(new HealthStore(resolve(process.env.HEALTH_DB_PATH || 'data/health.sqlite')), healthConfig.assistant, healthConfig.monthlyLimit)
+const health = new HealthService(new HealthStore(resolve(process.env.HEALTH_DB_PATH || 'data/health.sqlite')), healthConfig.assistant, healthConfig.monthlyLimit, healthConfig.planner)
 const knowledge = new KnowledgeStore(process.env.RESEARCH_DB_PATH || 'data/research.sqlite', configuredEmbedder())
 const researchWeb = researchWebFromEnvironment(process.env, knowledge.db, web)
 const research = new ResearchService(knowledge,

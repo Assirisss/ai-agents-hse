@@ -5,7 +5,7 @@ export type Routing = { intent: 'briefing' | 'confirm' | 'ask'; domains: Orchest
 const stems: Record<OrchestratorDomain, RegExp> = {
   planning: /календар|расписан|план на|дела на|задач|запланир|распланир|встреч|созвон|дедлайн|свободн.{0,10}(окн|врем)|разгрузить.{0,18}день|напомни|calendar|schedul|meeting|task|deadline|appointment/u,
   finance: /сколько ушло на|финанс|бюджет|расход|доход|плат[её]ж|оплат|потрат|трат[а-я]*|деньг|денег|рубл|баланс|(?<!\p{L})счет|покупк|spend|expens|income|payment|financ|budget|balance/u,
-  health: /здоров|трениров|спорт|питани|калори|ккал|рацион|белк|упражнен|самочувств|прогресс|workout|fitness|health|calorie|nutrition|exercise/u,
+  health: /здоров|трениров|спорт|питани|калори|ккал|рацион|съел|съела|перекус|прием пищи|белк|упражнен|самочувств|прогресс|workout|fitness|health|calorie|nutrition|exercise/u,
   wardrobe: /гардероб|одежд|(?<!\p{L})образ(?:а|у|ом|ы|ов|ами|ах|е)?(?!\p{L})|надеть|наден|одеть|стилист|куртк|пальто|погод|wardrobe|outfit|wear|cloth|weather/u,
   research: /исслед|источник|стат(?:ь[яиюе]|ей)|публикаци|тренд|новост|литератур|документ|research|source|paper|trend|article/u,
 }
