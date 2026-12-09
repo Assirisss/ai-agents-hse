@@ -91,11 +91,12 @@ export type WishlistDraft = {
   name: string
   category: Category
   priceMinor: number | null
+  originalOffer?: { amount: number; currency: string }
   currency: keyof typeof currencies
   priority: keyof typeof priorities
   url: string
   notes: string
-  photo?: GarmentPhoto
+  photo?: GarmentPhoto | StoredPhoto
 }
 export type WishlistItem = WishlistDraft & {
   id: string

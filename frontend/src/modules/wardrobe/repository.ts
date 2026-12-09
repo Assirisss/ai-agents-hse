@@ -238,9 +238,10 @@ export function createBrowserWardrobeRepository(databaseName: string): WardrobeR
                 const draft = validateOutfit({ name: action.name, notes: action.notes, layers: arrangeOutfitLayers(action.garmentIds, garments) })
                 transaction.objectStore('outfits').add({ ...draft, id, createdAt: now, updatedAt: now })
                 saved(`Образ «${draft.name}» сохранён.`)
-              } else if (action.kind === 'purchase') {
+              } else if (action.kind === 'purchase' || action.kind === 'product') {
+                if (action.imageId && !photo) throw new Error('Фотография предложения недоступна.')
                 const draft = validateWishlist(action.draft)
-                transaction.objectStore('wishlist').add({ ...draft, id, status: 'planned', createdAt: now, updatedAt: now })
+                transaction.objectStore('wishlist').add({ ...draft, photo, id, status: 'planned', createdAt: now, updatedAt: now })
                 saved(`«${draft.name}» добавлено в желания.`)
               } else if (action.kind === 'garment') {
                 if (!photo) throw new Error('Сначала добавьте фотографию вещи.')

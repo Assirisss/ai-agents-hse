@@ -257,6 +257,8 @@
 .w-wish-name { font-size: 24px; }
 .w-wish-price { font-family: var(--mono); color: var(--muted); }
 .w-wish-fit { display: flex; gap: 10px; padding: 12px; border-radius: 12px; background: var(--surface-2); font-size: 13px; color: var(--muted); }
+/* Stylist notes can carry long source URLs: wrap them inside the card. */
+.w-wish-fit > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .w-wish-fit b { color: var(--text); font-weight: 500; }
 .w-wish-actions { display: flex; gap: 6px; margin-top: 4px; }
 
@@ -580,3 +582,9 @@ span.w-stage { display: block; }
 /* Липкая шапка считает top от внутреннего отступа .content (48px / 28px на телефоне). */
 .w-root .w-head { top: -48px; }
 @media (max-width: 760px) { .w-root .w-head { top: -28px; } }
+
+.w-product-image { width: 100%; height: 180px; display: grid; place-items: center; overflow: hidden; }
+.w-product-image img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+
+.w-st-card-product { max-width: 100%; }
+.w-st-card-product .w-st-card-a { flex-wrap: wrap; }

@@ -38,7 +38,7 @@ export function weatherIcon(code: number | undefined): IconName {
 }
 
 /** Binds an object URL to the image element lifetime. */
-export function GarmentImage({ garment, alt }: { garment: Garment; alt?: string }) {
+export function GarmentImage({ garment, alt }: { garment: Pick<Garment, 'photo' | 'name'>; alt?: string }) {
   const photo = garment.photo
   if (isStoredPhoto(photo)) return <img src={photo.displayUrl} className="w-garment" alt={alt ?? garment.name} draggable={false} decoding="async" />
   return <BlobImage blob={photo.display} alt={alt ?? garment.name} />

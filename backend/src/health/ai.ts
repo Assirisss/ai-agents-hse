@@ -51,7 +51,7 @@ export class RunpodHealthAssistant implements HealthAssistant {
       data = { mode: input.mode, description: input.text, products: state.products.slice(0, 60).map(({ id, name, brand }) => ({ id, name, brand })) }
     } else if (input.operation === 'explain-progress') {
       instructions = 'Выбери от 1 до 12 наиболее полезных выводов из insights и упорядочи их. Верни только объект insightIds со списком их ID без повторений. Не добавляй тексты, числа, вопросы или предупреждения. Для пустого периода выбери no-data. Не меняй и не придумывай выводы.'
-      data = { period: { to: input.to, days: input.days }, insights: progress!.insights }
+      data = { question: input.text, period: { to: input.to, days: input.days }, insights: progress!.insights }
     } else {
       instructions = input.operation === 'parse-workout'
         ? 'Извлеки только явно записанные упражнения и числа. Не дополняй пропущенные веса, повторения, подходы или время; спрашивай. Вес означает дополнительную нагрузку, а не массу тела. Для неопределённого количества подходов sets=[]; отсутствующие повторения/вес внутри известного подхода null.'

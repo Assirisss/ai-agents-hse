@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import type { WardrobeChatRequest } from '../../../shared/wardrobe-agent.js'
 import type { TrendReport, TrendRequest } from '../../../shared/trends.js'
 import type { ResearchPlanner, ToolCall, AgentMessage } from '../trends/planner.js'
-import { WardrobeAgentService, wearStatistics } from '../wardrobe/agent.js'
+import { WardrobeAgentService, normalizeArguments, wearStatistics, withoutGarmentIds } from '../wardrobe/agent.js'
+import { wardrobeModelContext } from '../wardrobe/context.js'
 import { chatRequestSchema } from '../wardrobe/agent-schema.js'
 import { createApp } from '../app.js'
 import { TrendResearchService } from '../trends/service.js'
@@ -264,4 +265,59 @@ void test('per-run planner sessions and observed usage stay isolated; unknown co
   assert.equal(second.metrics?.costUsd, null)
   assert.deepEqual(first.metrics?.models, ['model-1'])
   assert.deepEqual(second.metrics?.models, ['model-2'])
+})
+
+void test('a model that keeps searching is stopped after three searches and steered to propose a look', async () => {
+  const offeredSearch: boolean[] = []
+  let turn = 0
+  const planner: ResearchPlanner = {
+    provider: 'test',
+    async next(_messages, tools) {
+      const canSearch = tools.some(tool => tool.name === 'wardrobe_search')
+      offeredSearch.push(canSearch)
+      turn += 1
+      if (canSearch) return { content: '', calls: [{ name: 'wardrobe_search', arguments: { query: 'зелёный', category: turn % 2 ? 'tops' : 'bottoms' } }] }
+      return { content: '', calls: turn < 7 ? [outfit] : [finish] }
+    },
+  }
+  const reply = await new WardrobeAgentService(planner).chat(fixture())
+  assert.equal(reply.trace.filter(step => step.tool === 'wardrobe_search').length, 3)
+  assert.deepEqual(offeredSearch.slice(0, 4), [true, true, true, false])
+  assert.equal(reply.actions[0]?.kind, 'outfit')
+  assert.match(reply.trace[0].summary, /^зелёный · tops — \d+$/)
+})
+
+void test('numbers and booleans sent as strings are accepted instead of failing the search', () => {
+  assert.deepEqual(normalizeArguments('wardrobe_search', { limit: '30', offset: '0', neverWorn: 'false', color: '', query: '42' }), { limit: 30, offset: 0, neverWorn: false, query: '42' })
+  assert.deepEqual(normalizeArguments('wardrobe_prepare_purchase', { priceMinor: null, name: '123' }), { priceMinor: null, name: '123' })
+})
+
+void test('item IDs are removed from the reply text, names stay', () => {
+  assert.equal(withoutGarmentIds('Джинсы (sb-2), свитер (ID: sb-20) и `sb-12`.', ['sb-2', 'sb-20', 'sb-12']), 'Джинсы, свитер и.')
+  assert.equal(withoutGarmentIds('Худи — ID sb-25 рядом', ['sb-2']), 'Худи — ID sb-25 рядом')
+})
+
+void test('the model gets the whole catalog, so a look needs no search; a look without a bottom is sent back', async () => {
+  let catalog: string[] = []
+  const reply = await new WardrobeAgentService(scripted([
+    [{ ...outfit, arguments: { ...outfit.arguments as object, garmentIds: ['shirt', 'shoes'] } }], [outfit], [finish],
+  ], messages => { if (!catalog.length) catalog = JSON.parse(messages.findLast(item => item.role === 'user')!.content).wardrobe })).chat(fixture())
+  assert.equal(catalog.length, 3)
+  assert.match(catalog[1], /^jeans \| Прямые джинсы \| bottoms \| blue \| autumn \| носил 2 дн\., последний раз 2026-10-17$/)
+  assert.match(reply.trace[0].summary, /низа/)
+  assert.deepEqual(reply.actions.map(action => action.kind), ['outfit'])
+})
+
+void test('after a look is prepared the model is not offered more reads, only cards and the answer', async () => {
+  const offered: string[][] = []
+  const planner: ResearchPlanner = { provider: 'test', async next(_messages, tools) { offered.push(tools.map(tool => tool.name)); return { content: '', calls: [offered.length === 1 ? outfit : finish] } } }
+  await new WardrobeAgentService(planner).chat(fixture())
+  assert.ok(offered[0].includes('wardrobe_search'))
+  assert.ok(!offered[1].includes('wardrobe_search') && offered[1].includes('wardrobe_prepare_outfit') && offered[1].includes('wardrobe_finish'))
+})
+
+void test('a hosted model keeps the dialog history next to a large catalog; small models keep the short budget', () => {
+  const messages: AgentMessage[] = [{ role: 'system', content: 'с'.repeat(4000) }, { role: 'assistant', content: 'Карточки платформы: [{"garmentIds":["sb-20","sb-2"]}]' }, { role: 'user', content: 'к'.repeat(6000) }]
+  assert.equal(wardrobeModelContext(messages, 24000).length, 3)
+  assert.equal(wardrobeModelContext(messages).length, 2)
 })

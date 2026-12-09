@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { ResearchService } from '../research/service.js'
+import { createResearchTools } from '../research/tool.js'
 import type { PlanningService } from './service.js'
 import { freeSlots } from './agenda.js'
 import { addDays, dayRange } from './time.js'
@@ -51,4 +53,9 @@ export function createPlanningTools(service: PlanningService) {
       execute: async (input: unknown) => { const args = draftSchema.parse(input); return service.createDraft(args.profileId, { text: args.text }) },
     },
   ]
+}
+
+/** Opt-in tool registry for a planning orchestrator sharing the research service. */
+export function createPlanningResearchTools(planning: PlanningService, research: ResearchService) {
+  return [...createPlanningTools(planning), ...createResearchTools(research)]
 }

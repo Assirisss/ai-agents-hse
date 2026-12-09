@@ -4,8 +4,8 @@ import { completeLook, daysBetween } from './looks'
 import { useWardrobe } from './store'
 import { categories, priorities } from './types'
 import type { Category, Garment, WishlistDraft, WishlistItem } from './types'
-import { CATEGORY_LABEL, CATEGORY_ORDER, Icon, Studio, Swatch, plural, rub, isSafeLink } from './ui'
-import { parsePrice } from './wishlistDomain'
+import { CATEGORY_LABEL, CATEGORY_ORDER, GarmentImage, Icon, Studio, Swatch, plural, rub, isSafeLink } from './ui'
+import { wishlistPrice, parsePrice } from './wishlistDomain'
 
 type Segment = 'items' | 'wish' | 'stats'
 type Sort = 'new' | 'forgotten' | 'worn' | 'color'
@@ -93,7 +93,10 @@ function Wishlist() {
     event.preventDefault()
     if (!form) return
     try {
-      await s.saveWish({ ...form.draft, priceMinor: parsePrice(form.price) }, form.previous)
+      const amount = parsePrice(form.price)
+      const originalOffer = form.draft.originalOffer
+      await s.saveWish({ ...form.draft, priceMinor: originalOffer ? null : amount,
+        originalOffer: originalOffer && amount !== null ? { ...originalOffer, amount: amount / 100 } : undefined }, form.previous)
       setForm(null); setError('')
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Не удалось сохранить') }
   }
@@ -107,7 +110,7 @@ function Wishlist() {
       <input className="w-in w-in-name" autoFocus placeholder="Что хочешь купить" value={form.draft.name} onChange={event => setForm({ ...form, draft: { ...form.draft, name: event.target.value } })} />
       <div className="w-add-fields">
         <select className="w-in" value={form.draft.category} onChange={event => setForm({ ...form, draft: { ...form.draft, category: event.target.value as Category } })}>{Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-        <input className="w-in" inputMode="decimal" placeholder="Цена, ₽" value={form.price} onChange={event => setForm({ ...form, price: event.target.value })} />
+        <input className="w-in" inputMode="decimal" placeholder={`Цена, ${form.draft.originalOffer?.currency ?? form.draft.currency}`} value={form.price} onChange={event => setForm({ ...form, price: event.target.value })} />
         <select className="w-in" value={form.draft.priority} onChange={event => setForm({ ...form, draft: { ...form.draft, priority: event.target.value as WishlistDraft['priority'] } })}>{Object.entries(priorities).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
         <input className="w-in w-grow" placeholder="Ссылка на магазин" value={form.draft.url} onChange={event => setForm({ ...form, draft: { ...form.draft, url: event.target.value } })} />
       </div>
@@ -116,14 +119,15 @@ function Wishlist() {
       <div className="w-row-end"><button type="button" className="w-btn w-btn-text" onClick={() => { setForm(null); setError('') }}>Отмена</button><button className="w-btn w-btn-primary w-btn-sm" disabled={!form.draft.name.trim()}>Сохранить</button></div>
     </form> : null}
     {planned.length ? <div className="w-wish">{planned.map((item, index) => <article key={item.id} className="w-wish-card" style={{ '--i': index } as CSSProperties}>
+      {item.photo ? <div className="w-product-image"><GarmentImage garment={{ name: item.name, photo: item.photo }} /></div> : null}
       <div className="w-wish-body">
         <div className="w-wish-top"><span className="w-mono">{categories[item.category]}</span><span className={`w-prio w-prio--${item.priority === 'high' ? 'hi' : item.priority === 'normal' ? 'mid' : 'lo'}`}>{priorities[item.priority]}</span></div>
         <h3 className="w-display w-wish-name">{item.name}</h3>
-        <div className="w-wish-price">{item.priceMinor ? rub(item.priceMinor) : 'Цена не указана'}{item.url && isSafeLink(item.url) ? <> · <a className="w-link" href={item.url} target="_blank" rel="noopener noreferrer">магазин ↗</a></> : null}</div>
+        <div className="w-wish-price">{wishlistPrice(item)}{item.url && isSafeLink(item.url) ? <> · <a className="w-link" href={item.url} target="_blank" rel="noopener noreferrer">магазин ↗</a></> : null}</div>
         {item.notes ? <div className="w-wish-fit"><span className="w-spark">✦</span><span>{item.notes}</span></div> : null}
         <div className="w-wish-actions">
           <button className="w-btn w-btn-primary w-btn-sm" onClick={() => s.openAdd({ purchase: item })}>Купил</button>
-          <button className="w-btn w-btn-ghost w-btn-sm" onClick={() => setForm({ draft: { name: item.name, category: item.category, priceMinor: item.priceMinor, currency: item.currency, priority: item.priority, url: item.url, notes: item.notes }, price: item.priceMinor ? String(item.priceMinor / 100) : '', previous: item })}>Изменить</button>
+          <button className="w-btn w-btn-ghost w-btn-sm" onClick={() => setForm({ draft: { ...item }, price: item.originalOffer ? String(item.originalOffer.amount) : item.priceMinor !== null ? String(item.priceMinor / 100) : '', previous: item })}>Изменить</button>
           <button className="w-btn w-btn-text w-btn-sm" onClick={() => void s.removeWish(item.id)}>Удалить</button>
         </div>
       </div>

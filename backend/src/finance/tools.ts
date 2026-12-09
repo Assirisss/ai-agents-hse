@@ -1,3 +1,4 @@
+import type { SectionResearch } from '../research/section-tool.js'
 import { z } from 'zod'
 import type { Account, Category, Draft, DraftInput, FinanceStats, Operation, OperationKind, FinanceAnalysis, FinanceAnalysisRequest } from '../../../shared/finance.js'
 import { createAnalysisTools } from './analysis-tools.js'
@@ -6,6 +7,7 @@ type Awaitable<T> = T | Promise<T>
 export type OperationFilters = { from?: string; to?: string; kind?: OperationKind; accountId?: string; categoryId?: string; query?: string }
 /** The server binds this port to the authenticated profile before exposing any tools. */
 export interface AgentFinancePort {
+  research?: { service: SectionResearch; profileId: string }
   accounts(): Awaitable<Account[]>
   categories(): Awaitable<Category[]>
   drafts?(): Awaitable<Draft[]>

@@ -15,7 +15,10 @@ export function emptyFinance(): FinanceSnapshot {
       { id: 'salary', name: 'Зарплата', kind: 'income' }, { id: 'other-income', name: 'Прочие доходы', kind: 'income' },
     ], operations: [], drafts: [], receipts: [], audit: [], watchlist: [], summaries: [], deliveries: [], telegram: null, telegramPendingDraftId: null, telegramConversationId: null, conversations: [], turns: [], payments: [], paymentDeliveries: [] }
 }
+export type ResearchLedger = Pick<FinanceSnapshot, 'accounts' | 'categories' | 'operations'>
 export interface FinanceStore {
+  readPayments(profileId: string): Promise<FinanceSnapshot['payments']>
+  readLedger(profileId: string): Promise<ResearchLedger>
   read(profileId: string): Promise<FinanceSnapshot>
   transact<T>(profileId: string, action: (value: FinanceSnapshot) => T | Promise<T>, signal?: AbortSignal): Promise<T>
   profiles(): Promise<string[]>
@@ -90,6 +93,18 @@ export class PostgresFinanceStore implements FinanceStore {
       return result
     } catch (error) { await client.query('ROLLBACK'); throw error } finally { client.release() }
   }
+  async readPayments(profileId: string) {
+    const { rows } = await this.pool.query<{ value: FinanceSnapshot['payments'][number] }>('SELECT value FROM finance_payments WHERE profile_id=$1', [profileId])
+    return rows.map(row => row.value)
+  }
+  async readLedger(profileId: string): Promise<ResearchLedger> {
+    // A single SELECT uses one MVCC snapshot and never initializes a missing profile.
+    const { rows } = await this.pool.query<ResearchLedger>(`SELECT
+      COALESCE((SELECT json_agg(value ORDER BY id) FROM finance_accounts WHERE profile_id=$1), '[]') AS accounts,
+      COALESCE((SELECT json_agg(value ORDER BY id) FROM finance_categories WHERE profile_id=$1), '[]') AS categories,
+      COALESCE((SELECT json_agg(value ORDER BY id) FROM finance_operations WHERE profile_id=$1), '[]') AS operations`, [profileId])
+    return rows[0]
+  }
   async read(profileId: string) { return this.transact(profileId, (value) => structuredClone(value)) }
   async profiles() { return (await this.pool.query<{ id: string }>('SELECT id FROM finance_profiles ORDER BY id')).rows.map((row) => row.id) }
   async issueCode(profileId: string, hash: string, expiresAt: string) {
@@ -133,6 +148,15 @@ export class MemoryFinanceStore implements FinanceStore {
       const result = await action(value); signal?.throwIfAborted(); this.data.set(profileId, value); return structuredClone(result)
     })
     this.queue = run.catch(() => undefined); return run
+  }
+  async readPayments(profileId: string) {
+    await this.queue
+    return structuredClone(this.data.get(profileId)?.payments ?? [])
+  }
+  async readLedger(profileId: string): Promise<ResearchLedger> {
+    await this.queue
+    const ledger = this.data.get(profileId)
+    return structuredClone({ accounts: ledger?.accounts || [], categories: ledger?.categories || [], operations: ledger?.operations || [] })
   }
   async read(profileId: string) { return this.transact(profileId, (value) => value) }
   async profiles() { return [...this.data.keys()] }

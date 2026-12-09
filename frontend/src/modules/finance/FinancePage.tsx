@@ -1,6 +1,7 @@
 import { Activity, useEffect, useRef, useState } from 'react'
 import type { FinanceEvidence, FinanceState, FinanceStats, OperationFilter } from '../../../../shared/finance'
 import { getFinanceState, getFinanceStats } from './api'
+import { API_ONLINE } from '../../apiRetry'
 import { moscowToday } from './money'
 import type { FinanceAction } from './types'
 import Ledger from './Ledger'
@@ -15,9 +16,14 @@ import './FinancePage.css'
 const tabs = [{ id: 'overview', label: 'Обзор' }, { id: 'drafts', label: 'Черновики и чеки' }, { id: 'assistant', label: 'Помощник' }, { id: 'payments', label: 'Платежи' }, { id: 'market', label: 'Активы' }, { id: 'settings', label: 'Настройки' }] as const
 type Tab = typeof tabs[number]['id']
 
-export default function FinancePage() {
+export default function FinancePage({ draftId }: { draftId?: string }) {
   const profile = workspaceProfile()
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>(draftId ? 'drafts' : 'overview')
+  const [previousDraft, setPreviousDraft] = useState(draftId)
+  if (previousDraft !== draftId) {
+    setPreviousDraft(draftId)
+    if (draftId) setTab('drafts')
+  }
   const [data, setData] = useState<FinanceState | null>(null)
   const [stats, setStats] = useState<FinanceStats | null>(null)
   const [ledgerFilter, setLedgerFilter] = useState<OperationFilter>({})
@@ -67,6 +73,16 @@ export default function FinancePage() {
     return () => { active.current = false; for (const running of pendingControllers) running.abort(); pendingControllers.clear(); window.clearTimeout(timeout) }
   }, [from, to, revision, validDates])
 
+  // When the server is back after an outage, a page that failed to load asks again by itself.
+  const failed = !data
+  useEffect(() => {
+    if (!failed) return
+    const again = () => { if (!locked.current) setRevision((value) => value + 1) }
+    window.addEventListener(API_ONLINE, again)
+    const timer = window.setInterval(again, 15000)
+    return () => { window.removeEventListener(API_ONLINE, again); window.clearInterval(timer) }
+  }, [failed])
+
   const run: FinanceAction = async (label, action, success, options) => {
     if (locked.current || !active.current) return false
     locked.current = true
@@ -102,7 +118,7 @@ export default function FinancePage() {
     {!data && !busy ? <section className="finance-empty"><h2>Финансовый сервис недоступен</h2><p>Запустите backend с настроенным Postgres и примените миграции. После этого обновите данные.</p></section> : null}
     <div className="finance-body" aria-busy={Boolean(busy)}>{data ? <>
       <Activity mode={tab === 'overview' ? 'visible' : 'hidden'}><div className="finance-tab-content"><Ledger data={data} stats={validDates ? stats : null} from={from} to={to} setFrom={(value) => { setEvidence(null); setLedgerFilter((current) => ({ ...current, operationIds: undefined })); setStats(null); setFrom(value) }} setTo={(value) => { setEvidence(null); setLedgerFilter((current) => ({ ...current, operationIds: undefined })); setStats(null); setTo(value) }} busy={Boolean(busy)} run={run} onDrafts={() => setTab('drafts')} onSettings={() => setTab('settings')} filter={ledgerFilter} setFilter={(value) => setLedgerFilter({ ...value, operationIds: undefined })} evidence={evidence} clearEvidence={() => { setEvidence(null); setLedgerFilter((current) => ({ ...current, operationIds: undefined })) }} /></div></Activity>
-      <Activity mode={tab === 'drafts' ? 'visible' : 'hidden'}><div className="finance-tab-content"><Drafts data={data} busy={Boolean(busy)} run={run} /></div></Activity>
+      <Activity mode={tab === 'drafts' ? 'visible' : 'hidden'}><div className="finance-tab-content"><Drafts draftId={draftId} data={data} busy={Boolean(busy)} run={run} /></div></Activity>
       <Activity mode={tab === 'assistant' ? 'visible' : 'hidden'}><div className="finance-tab-content"><Assistant data={data} busy={Boolean(busy)} run={run} onDrafts={() => setTab('drafts')} onEvidence={openEvidence} /></div></Activity>
       <Activity mode={tab === 'payments' ? 'visible' : 'hidden'}><div className="finance-tab-content"><Payments data={data} busy={Boolean(busy)} run={run} onDrafts={() => setTab('drafts')} /></div></Activity>
       <Activity mode={tab === 'market' ? 'visible' : 'hidden'}><div className="finance-tab-content"><Market data={data} busy={Boolean(busy)} run={run} /></div></Activity>

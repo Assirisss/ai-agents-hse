@@ -7,11 +7,32 @@ import { validateGarment, validateWishlist } from './wishlistDomain'
 
 const photoTypes = new Set<string>(['image/png', 'image/jpeg', 'image/webp'])
 
+/**
+ * Reads are retried by `apiRetry`. Writes are retried here only where repeating is harmless:
+ * PUT and DELETE replace or remove by id, stylist actions carry a receipt, imports skip known items.
+ * Recording a wear is not repeated, since a second POST would record it twice.
+ */
+const writeRetryDelays = [1000, 2000, 4000, 8000]
+function repeatable(url: string, method: string) {
+  return method === 'PUT' || method === 'DELETE' || url.endsWith('/actions') || url.includes('/import/')
+}
+const outage = (response: Response) => [502, 503, 504].includes(response.status)
+  || (response.status === 500 && !(response.headers.get('content-type') ?? '').includes('json'))
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch(url, { ...init, headers: init?.body ? { 'Content-Type': 'application/json' } : undefined })
-  } catch { throw new Error('Сервер гардероба недоступен. Проверь, что backend запущен.') }
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const delays = method !== 'GET' && repeatable(url, method) ? writeRetryDelays : []
+  let response!: Response
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      response = await fetch(url, { ...init, headers: init?.body ? { 'Content-Type': 'application/json' } : undefined })
+      if (!outage(response) || attempt >= delays.length) break
+    } catch {
+      if (attempt >= delays.length) throw new Error('Сервер гардероба недоступен. Он перезапускается сам; попробуй ещё раз через несколько секунд.')
+    }
+    await new Promise(resolve => setTimeout(resolve, delays[attempt]))
+  }
+  if (outage(response)) throw new Error('Сервер гардероба перезапускается. Страница откроется сама, как только он ответит.')
   if (response.status === 204) return undefined as T
   const body = await response.json().catch(() => null)
   if (!response.ok) throw new Error(body?.error || 'Сервер гардероба не смог выполнить запрос.')
@@ -97,7 +118,7 @@ export function createServerWardrobeRepository(base = '/api/wardrobe/data', name
     listWishlist: () => request<WishlistItem[]>(`${base}/wishlist`),
     async saveWishlistItem(item) {
       const draft = validateWishlist(item)
-      return send<WishlistItem>(`${base}/wishlist/${encodeURIComponent(item.id)}`, 'PUT', withoutPhoto({ ...item, ...draft }))
+      return send<WishlistItem>(`${base}/wishlist/${encodeURIComponent(item.id)}`, 'PUT', { ...withoutPhoto({ ...item, ...draft }), photo: await uploadOf(item.photo) })
     },
     async removeWishlistItem(id) { await send(`${base}/wishlist/${encodeURIComponent(id)}`, 'DELETE') },
     async purchaseWishlistItem(id, garment) {
@@ -116,8 +137,9 @@ export function createServerWardrobeRepository(base = '/api/wardrobe/data', name
         if (action.garmentIds.length < 1 || action.garmentIds.length > 20 || new Set(action.garmentIds).size !== action.garmentIds.length || action.garmentIds.some(garmentId => !garments.some(item => item.id === garmentId))) throw new Error('Состав изменился или недопустим: проверьте вещи и попросите стилиста обновить образ.')
         const draft = validateOutfit({ name: action.name, notes: action.notes, layers: arrangeOutfitLayers(action.garmentIds, garments) })
         body = { id: action.id, kind: 'outfit', outfit: { ...draft, id, createdAt: now, updatedAt: now } }
-      } else if (action.kind === 'purchase') {
-        body = { id: action.id, kind: 'purchase', item: { ...validateWishlist(action.draft), id, status: 'planned', createdAt: now, updatedAt: now } }
+      } else if (action.kind === 'purchase' || action.kind === 'product') {
+        if (action.imageId && !photo) throw new Error('Фотография предложения недоступна.')
+        body = { id: action.id, kind: action.kind, photo: photo ? await upload(photo) : undefined, item: { ...validateWishlist(action.draft), id, status: 'planned', createdAt: now, updatedAt: now } }
       } else if (action.kind === 'garment') {
         if (!photo) throw new Error('Сначала добавьте фотографию вещи.')
         const garment = validateGarment({ ...action.draft, id, photo, createdAt: now, updatedAt: now })
@@ -153,6 +175,11 @@ export async function moveBrowserWardrobeToServer(server: WardrobeRepository, da
   const legacy = createBrowserWardrobeRepository(databaseName)
   const [garments, outfits, wears, wishlist, plans] = await Promise.all([legacy.list(), legacy.listOutfits(), legacy.listWearEvents(), legacy.listWishlist(), legacy.listPlans().catch(() => [])])
   const moved = garments.length ? await server.addMany(garments) : 0
+  // Upload old Blob-backed wishlist entries individually so a retry keeps both the photo and purchase status.
+  for (const item of wishlist) {
+    const photo = await uploadOf(item.photo)
+    if (photo) await send(`/api/wardrobe/data/wishlist/${encodeURIComponent(item.id)}`, 'PUT', { ...withoutPhoto(item), photo, importIfAbsent: true })
+  }
   if (outfits.length || wears.length || wishlist.length || plans.length) {
     await send(`/api/wardrobe/data/import/legacy`, 'POST', { outfits, wears, wishlist: wishlist.map(item => withoutPhoto(item)), plans })
   }

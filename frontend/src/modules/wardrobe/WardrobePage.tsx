@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AddDialog from './AddDialog'
 import ClosetView from './ClosetView'
 import { fetchSecondBrain, useWeekContext } from './data'
+import { API_ONLINE } from '../../apiRetry'
 import ItemSheet from './ItemSheet'
 import LookEditor from './LookEditor'
 import LooksView from './LooksView'
@@ -21,7 +22,7 @@ type View = 'today' | 'closet' | 'looks'
 type Segment = 'items' | 'wish' | 'stats'
 const TABS: [View, string][] = [['today', 'Сегодня'], ['closet', 'Вещи'], ['looks', 'Образы']]
 
-export default function WardrobePage({ repository = serverWardrobeRepository }: { repository?: WardrobeRepository } = {}) {
+export default function WardrobePage({ repository = serverWardrobeRepository, stylistRequest }: { repository?: WardrobeRepository; stylistRequest?: { text: string; nonce: number } } = {}) {
   const today = useLocalDate()
   const week = useWeekContext(today)
   const { toasts, push, dismiss } = useToasts()
@@ -32,7 +33,16 @@ export default function WardrobePage({ repository = serverWardrobeRepository }: 
   const [plans, setPlans] = useState<WardrobePlan[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [view, setViewState] = useState<View>('today')
+  // The open tab is kept in `?wardrobe=` so a reload stays on it.
+  const [view, setViewState] = useState<View>(() => {
+    const saved = new URLSearchParams(window.location.search).get('wardrobe')
+    return saved === 'closet' || saved === 'looks' ? saved : 'today'
+  })
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (view === 'today') url.searchParams.delete('wardrobe'); else url.searchParams.set('wardrobe', view)
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
+  }, [view])
   const [segment, setSegment] = useState<Segment>('items')
   const [itemId, setItemId] = useState<string | null>(null)
   const [editor, setEditor] = useState<EditorRequest | null>(null)
@@ -59,6 +69,23 @@ export default function WardrobePage({ repository = serverWardrobeRepository }: 
     return () => { active = false; controller.abort() }
   }, [reload, repository, push])
 
+  // After the server was away (restart, sleep, no network) the wardrobe loads again by itself:
+  // when the server answers again, when the tab is shown and, while it shows an error, every 10 s.
+  useEffect(() => {
+    let busy = false
+    async function recover(onlyIfFailed: boolean) {
+      if (busy || (onlyIfFailed && !loadError)) return
+      busy = true
+      try { await reload(); setLoadError('') } catch { /* keep the current view; the next signal tries again */ } finally { busy = false }
+    }
+    const onOnline = () => void recover(false)
+    const onVisible = () => { if (document.visibilityState === 'visible') void recover(true) }
+    window.addEventListener(API_ONLINE, onOnline)
+    document.addEventListener('visibilitychange', onVisible)
+    const timer = loadError ? window.setInterval(() => void recover(true), 10_000) : undefined
+    return () => { window.removeEventListener(API_ONLINE, onOnline); document.removeEventListener('visibilitychange', onVisible); window.clearInterval(timer) }
+  }, [reload, loadError])
+
   const known = useMemo(() => new Set(garments.map(item => item.id)), [garments])
   const importable = secondBrain.configured ? Math.max(0, secondBrain.available - garments.filter(item => item.source?.kind === 'secondbrain').length) : 0
   const stats = useMemo(() => wearStatsMap(garments, wears, today), [garments, wears, today])
@@ -77,6 +104,18 @@ export default function WardrobePage({ repository = serverWardrobeRepository }: 
     return () => window.removeEventListener('keydown', onKey)
   }, [editor, add, closeAll])
 
+  const openStylist = useCallback((text?: string) => {
+    setItemId(null)
+    setStylistOpen(true)
+    if (text) setPrompt({ text, nonce: Date.now() })
+  }, [])
+  const consumed = useRef<number | null>(null)
+  useEffect(() => {
+    if (!stylistRequest || loading || loadError || consumed.current === stylistRequest.nonce) return
+    consumed.current = stylistRequest.nonce
+    openStylist(stylistRequest.text)
+  }, [stylistRequest, loading, loadError, openStylist])
+
   const store: WardrobeStore = {
     repository, today, garments, outfits, wears, wishlist, plans, stats, week, newIds,
     secondBrain: { configured: secondBrain.configured, available: importable },
@@ -84,7 +123,7 @@ export default function WardrobePage({ repository = serverWardrobeRepository }: 
     openItem: id => { setStylistOpen(false); setItemId(id) },
     openEditor: request => { setItemId(null); setEditor(request) },
     openAdd: request => setAdd(request ?? {}),
-    openStylist: text => { setItemId(null); setStylistOpen(true); if (text) setPrompt({ text, nonce: Date.now() }) },
+    openStylist,
     setView: (next, nextSegment) => { setViewState(next); if (nextSegment) setSegment(nextSegment) },
 
     async ensureOutfit(name, ids, notes = '', favorite) {
@@ -179,7 +218,7 @@ export default function WardrobePage({ repository = serverWardrobeRepository }: 
       </header>
 
       {loading ? <div className="w-empty"><span className="w-kicker">Открываю гардероб…</span></div>
-        : loadError ? <div className="w-empty"><h2 className="w-display">Гардероб не открылся</h2><p>{loadError}</p></div>
+        : loadError ? <div className="w-empty"><h2 className="w-display">Гардероб не открылся</h2><p>{loadError}</p><p className="w-kicker">Пробую снова каждые 10 секунд</p></div>
         : view === 'today' ? <TodayView key={today} /> : view === 'closet' ? <ClosetView segment={segment} onSegment={setSegment} /> : <LooksView />}
 
       <button className="w-orb" onClick={() => { setItemId(null); setStylistOpen(open => !open) }} aria-label="Открыть стилиста" aria-expanded={stylistOpen}>

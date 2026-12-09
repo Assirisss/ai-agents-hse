@@ -157,7 +157,7 @@ export class FinanceService {
     const day=86400000; const length=(Date.parse(to)-Date.parse(from))/day+1
     if(length>3660) throw new FinanceError('Период не больше 10 лет')
     const previousTo=new Date(Date.parse(from)-day).toISOString().slice(0,10), previousFrom=new Date(Date.parse(from)-length*day).toISOString().slice(0,10)
-    const data=await this.store.read(this.checkProfile(profileId)), posted=data.operations.filter((item)=>item.status==='posted' && item.kind!=='transfer')
+    const data=await this.store.readLedger(this.checkProfile(profileId)), posted=data.operations.filter((item)=>item.status==='posted' && item.kind!=='transfer')
     const sum=(kind:string,start:string,end:string)=>posted.filter((item)=>item.kind===kind && item.date>=start && item.date<=end).reduce((sum,item)=>sum+BigInt(item.amount),0n)
     const income=sum('income',from,to), expense=sum('expense',from,to)
     const groups=new Map<string|null,bigint>()

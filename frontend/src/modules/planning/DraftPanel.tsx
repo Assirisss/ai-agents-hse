@@ -56,8 +56,12 @@ export default function DraftPanel({ draft, onSaved, onCancelled, action }: { dr
     } catch (cause) { setError(errorText(cause)) } finally { setBusy(false) }
   }
   async function cancel() {
-    await planningApi.cancelDraft(draft.id).catch(() => undefined)
-    onCancelled()
+    setBusy(true)
+    setError('')
+    try {
+      await planningApi.cancelDraft(draft.id)
+      onCancelled()
+    } catch (cause) { setError(errorText(cause)) } finally { setBusy(false) }
   }
 
   const update = (index: number, next: DraftItem) => setItems((values) => values.map((value, position) => position === index ? next : value))

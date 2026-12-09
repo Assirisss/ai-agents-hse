@@ -15,6 +15,7 @@ export function registerSharedFinance(telegram: TelegramService, bot: FinanceTel
     const text = message.text?.trim() || ''
     const command = /^\/([a-z_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text)
     const name = command?.[1]?.toLowerCase()
+    if (name === 'brief') return false // The combined briefing must also work when the finance database is offline.
     const args = command?.[2]?.trim() || ''
     const financeLink = name === 'start' && (/^fin_/i.test(args) || /^[a-f0-9]{24}$/i.test(args))
     const financeCallback = Boolean(callback?.data && /^(confirm|cancel|edit):[\w-]{1,48}(?::\d{1,16})?$/.test(callback.data))

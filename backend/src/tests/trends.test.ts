@@ -7,7 +7,6 @@ import { demoReferenceTime } from '../trends/demo.js'
 import { FeedCollector, parseFeed } from '../trends/collector.js'
 import { OllamaAnalyzer, validateAnalysis, type TrendAnalyzer } from '../trends/analyzer.js'
 import { TrendResearchService } from '../trends/service.js'
-import { createTrendTool } from '../trends/tool.js'
 
 const now = new Date(demoReferenceTime)
 const request: TrendRequest = { mode: 'demo', domain: 'health', query: '', windowDays: 7, limit: 6, enableAi: false }
@@ -187,15 +186,6 @@ void test('HTTP API validates inputs, JSON, origins and body size', async (conte
   assert.equal((await app.inject({ method: 'POST', url: '/api/trends/research', payload: { ...request, query: 'x'.repeat(9000) } })).statusCode, 413)
 })
 
-void test('agent tool uses the same service and defaults to live, never synthetic data', async () => {
-  const tool = createTrendTool(new TrendResearchService())
-  assert.equal(tool.name, 'search_trends')
-  assert.equal((tool.inputSchema.properties as Record<string, { default?: string }>).mode.default, 'live')
-  const report = await tool.execute(request)
-  assert.equal(report.request.domain, 'health')
-  assert.equal(report.request.mode, 'demo')
-})
-
 void test('known finance sources are not classified into unrelated wardrobe topics', () => {
   const item = { ...article(1, 1), sourceId: 'ecb', title: 'Economic models and monetary policy', snippet: 'Inflation' }
   const result = rankTrends([item], { ...request, domain: 'all' }, now)
@@ -209,4 +199,27 @@ void test('AI cannot cite publications outside its bounded input', async () => {
   const report = { ...base, articles, trends: [{ ...base.trends[0], evidenceIds: articles.map((item) => item.id) }] }
   const analyzer = new OllamaAnalyzer('test-model', undefined, async () => Response.json({ message: { content: JSON.stringify({ summary: 'Test', insights: [{ trendId: report.trends[0].id, explanation: 'Test', evidenceIds: [articles[45].id] }] }) } }))
   await assert.rejects(() => analyzer.analyze(report), /неизвестную тему или публикацию/)
+})
+
+void test('OpenRouter retries a parameter-filter 404 without temperature or forced tool choice and remembers compatibility', async () => {
+  const { OpenRouterPlanner } = await import('../trends/planner.js')
+  const payloads: Record<string, unknown>[] = []
+  const planner = new OpenRouterPlanner('test', 'test/haiku-compat', async (_url, init) => {
+    payloads.push(JSON.parse(String(init?.body)))
+    if (payloads.length === 1) return new Response('No endpoints found. Filter by Parameters', { status: 404 })
+    return Response.json({ choices: [{ message: { tool_calls: [{ id: 'finish', function: { name: 'finish_research', arguments: '{}' } }] } }] })
+  })
+  const tools = [{ name: 'finish_research', description: '', parameters: {} }]
+  for (let run = 0; run < 2; run++) {
+    const result = await planner.forRun().next([], tools, new AbortController().signal)
+    assert.equal(result.calls[0].name, 'finish_research')
+  }
+  assert.equal(payloads.length, 3)
+  assert.equal(payloads[0].temperature, 0)
+  assert.deepEqual(payloads[0].tool_choice, { type: 'function', function: { name: 'finish_research' } })
+  for (const payload of payloads.slice(1)) {
+    assert.equal('temperature' in payload, false)
+    assert.equal('tool_choice' in payload, false)
+    assert.deepEqual(payload.tools, payloads[0].tools)
+  }
 })

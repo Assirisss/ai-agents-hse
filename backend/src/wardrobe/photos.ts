@@ -41,7 +41,9 @@ export class RunpodBiRefNet implements BackgroundRemover {
         body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000), redirect: 'error',
       })
       if (!response.ok) {
-        await response.body?.cancel()
+        const detail = response.status === 409 ? (await response.text().catch(() => '')).slice(0, 2000) : (await response.body?.cancel(), '')
+        // A paused endpoint never recovers on retry: say what to change instead of "try later".
+        if (detail.includes('ENDPOINT_PAUSED')) throw new PhotoProcessingError('Удаление фона выключено: обработчик на Runpod приостановлен (Max Workers = 0). Включите воркеры у endpoint в консоли Runpod. Оригинал фото можно сохранить.', 503)
         throw new PhotoProcessingError(response.status === 429 ? 'Обработчик занят. Попробуйте позже.' : 'Сервис обработки фото недоступен. Попробуйте позже.', response.status === 429 ? 429 : 502)
       }
       if (!response.body) throw new Error('Missing response')

@@ -1,3 +1,4 @@
+import { requestsSectionResearch } from '../research/section-tool.js'
 import type { Account, AgentReply, Category, Draft, DraftField, DraftInput, FieldProvenance, OperationFilter, OperationKind } from '../../../shared/finance.js'
 import type { AgentFinancePort } from './tools.js'
 import { moscowDate } from './agent.js'
@@ -87,13 +88,13 @@ function draftReply(draft: Draft, tool: 'finance_create_draft' | 'finance_update
 }
 
 /** Predictable commands and followups work without a model and never confirm an operation. */
-export async function runFinanceCommands(port: AgentFinancePort, raw: string, context: { now: Date; activeDraft?: Draft; filter?: OperationFilter }): Promise<AgentReply | null> {
+export async function runFinanceCommands(port: AgentFinancePort, raw: string, context: { now: Date; researchAvailable?: boolean; activeDraft?: Draft; filter?: OperationFilter }): Promise<AgentReply | null> {
   const text = raw.trim(), today = moscowDate(context.now)
   const command = /^\/([a-z_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/iu.exec(text)
   const name = command?.[1]?.toLowerCase(), args = command?.[2]?.trim() || ''
   if (name === 'help' || name === 'finance' && !args) return reply(HELP)
   if (name === 'finance') return runFinanceCommands(port, args, context)
-  if (analysisIntent(text)) return null
+  if (analysisIntent(text) || context.researchAvailable && requestsSectionResearch(text)) return null
   if (name === 'accounts') return { ...reply((await port.accounts()).filter(item => !item.archived).map(item => `${item.name}: ${formatMoney(item.balance)}`).join('\n') || 'Счета пока не добавлены. Создайте счёт на сайте.'), steps: [{ tool: 'finance_accounts', status: 'ok' }] }
   if (name === 'categories') return { ...reply((await port.categories()).map(item => `${item.name} — ${item.kind === 'income' ? 'доход' : 'расход'}`).join('\n') || 'Категории пока не добавлены.'), steps: [{ tool: 'finance_categories', status: 'ok' }] }
   if (name === 'drafts') {

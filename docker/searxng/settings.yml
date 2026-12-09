@@ -1,0 +1,49 @@
+# Local SearXNG for the research agent: private meta-search with a JSON API, bound to 127.0.0.1 in compose.yaml.
+# Only engines that answered from this machine (checked 2026-12-08). DuckDuckGo shows a CAPTCHA, Google/Qwant deny
+# access, Brave rate-limits, Yahoo times out, Yandex fails to parse: they only slow every query down.
+use_default_settings:
+  engines:
+    keep_only:
+      - bing
+      - bing news
+      - wikipedia
+general:
+  instance_name: "AI Agents HSE search"
+  # Required by the Wikipedia engine (sent to Wikimedia as contact info for this private instance).
+  contact_url: "http://localhost:8888/"
+server:
+  # Overridden by SEARXNG_SECRET from the environment.
+  secret_key: "local-development-only"
+  limiter: false
+  image_proxy: false
+  public_instance: false
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+engines:
+  - name: bing
+    disabled: false
+  - name: bing news
+    disabled: false
+  # Not part of the default set here, so they need full definitions.
+  - name: startpage
+    engine: startpage
+    shortcut: sp
+    startpage_categ: web
+    categories: [general, web]
+    disabled: false
+  - name: mojeek
+    engine: mojeek
+    shortcut: mjk
+    categories: [general, web]
+    disabled: false
+  - name: presearch
+    engine: presearch
+    shortcut: ps
+    search_type: search
+    categories: [general, web]
+    disabled: false
+  - name: wikipedia
+    disabled: false

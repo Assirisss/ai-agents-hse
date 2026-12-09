@@ -81,18 +81,21 @@ curl http://127.0.0.1:8787/api/trends/research \
 
 ## Подключение к другим агентам
 
-Типы запросов и ответов: `shared/trends.ts` в корне репозитория. Другой модуль может вызвать HTTP API или зарегистрировать инструмент напрямую:
+Один инструмент на все исследования — `research` (вопросы с цитатами и тренды через `mode: 'trends'`). Типы: `shared/research.ts`. Другой модуль может вызвать HTTP API (`POST /api/research`) или зарегистрировать инструменты напрямую:
 
 ```ts
-import { TrendResearchService } from './src/trends/service.js'
-import { createTrendTool } from './src/trends/tool.js'
+import { ResearchService } from './src/research/service.js'
+import { KnowledgeStore } from './src/research/knowledge/store.js'
+import { createResearchTools } from './src/research/tool.js'
 
-const tool = createTrendTool(new TrendResearchService())
-// tool.name, tool.description, tool.inputSchema — метаданные инструмента.
-const report = await tool.execute({
-  domain: 'wardrobe', query: 'гардероб', mode: 'live', windowDays: 7,
+const [research, getSource, followup] = createResearchTools(new ResearchService(new KnowledgeStore('data/research.sqlite')))
+const result = await research.execute({
+  question: 'Что сейчас в тренде в осеннем гардеробе?', mode: 'trends', domain: 'wardrobe',
+  sources: ['rss', 'web', 'knowledge'], caller: 'wardrobe_agent',
 })
 ```
+
+Подробнее: [docs/research-agent.md](../docs/research-agent.md). Прежний `search_trends` удалён; `/api/trends/*` оставлены для совместимости.
 
 Импорты в примере указаны относительно `backend/`. Под конкретный агентный фреймворк потребуется небольшой адаптер регистрации; сама служба от фреймворка не зависит.
 

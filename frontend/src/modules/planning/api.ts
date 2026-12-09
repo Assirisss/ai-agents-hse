@@ -39,6 +39,7 @@ export const planningApi = {
   deleteTask: (id: string) => request<{ deleted: boolean }>(`/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   ask: (message: string, history: AssistantTurn[], mode: 'auto' | 'agent', signal?: AbortSignal) => request<AssistantReply>('/assistant', { method: 'POST', json: { message, history, mode }, signal }),
+  draft: (id: string, signal: AbortSignal) => request<PlanningDraft>(`/drafts/${encodeURIComponent(id)}`, { signal }),
   createDraft: (text: string, options: { useAi: boolean; force?: boolean }, signal?: AbortSignal) => request<PlanningDraft>('/drafts', { method: 'POST', json: { text, useAi: options.useAi, force: Boolean(options.force) }, signal }),
   confirmDraft: (id: string, items?: DraftItem[]) => request<DraftConfirmation>(`/drafts/${id}/confirm`, { method: 'POST', json: items ? { items } : {} }),
   cancelDraft: (id: string) => request<{ deleted: boolean }>(`/drafts/${id}`, { method: 'DELETE' }),

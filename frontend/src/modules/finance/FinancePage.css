@@ -195,3 +195,5 @@
 .finance-page .finance-analysis-statement .finance-actions { gap: 6px; }
 .finance-page .finance-analysis h4 { margin-block: 20px 8px; }
 .finance-page .finance-analysis .finance-button { white-space: normal; text-align: left; }
+
+.finance-panel[aria-current="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }

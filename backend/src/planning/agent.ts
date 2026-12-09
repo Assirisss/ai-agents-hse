@@ -1,3 +1,4 @@
+import { createSectionResearchTool, requestsSectionResearch } from '../research/section-tool.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { AssistantReply, AssistantRoute, AssistantStep, DraftItem, PlanningDraft, PlanningTask } from '../../../shared/planning.js'
@@ -21,7 +22,7 @@ type Request = z.infer<typeof assistantRequestSchema>
 type Dispatch = { route: AssistantRoute; reason: string; date?: string; days?: number; minutes?: number }
 
 const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/ё/g, 'е').trim()
-const questionStart = /^(когда|сколько|что|какие|какой|какая|каких|есть ли|покажи|найди|подскажи|где|чем|во сколько|у меня|я свободен|свободен ли)/
+const questionStart = /^(когда|сколько|что|какие|какой|какая|каких|есть ли|прочитай|перечисли|назови|покажи|найди|подскажи|где|чем|во сколько|у меня|я свободен|свободен ли)/
 const agentVerbs = /(помоги|распланируй|спланируй|предложи|разбей|подбери|организуй|перенеси|оптимизируй|составь|раскидай|распредели|посоветуй|как лучше|что важнее|приоритет|успею ли|уложусь ли)/
 const planWords = /(план|расписани|что у меня|какие (дела|события|встречи)|что (запланировано|будет)|чем я занят|занят ли)/
 
@@ -96,16 +97,19 @@ const repeatRule = (repeat: string | undefined, date: string) => {
 
 type Tool = { description: string; schema: z.ZodType; run: (args: never) => Promise<{ result: unknown; summary: string }> }
 
-async function runAgent(service: PlanningService, profileId: string, request: Request, model: ToolModel) {
+export type PlanningRuntime = { signal?: AbortSignal; intent?: 'read' | 'propose' }
+
+async function runAgent(service: PlanningService, profileId: string, request: Request, model: ToolModel, runtime: PlanningRuntime) {
   const settings = service.settings(profileId)
   const timeZone = settings.timeZone
   const now = service.now()
   const today = localDate(now, timeZone)
   const steps: AssistantStep[] = []
   const notes: string[] = []
-  const signal = AbortSignal.timeout(agentBudget.durationMs)
+  const deadline = AbortSignal.timeout(agentBudget.durationMs)
+  const signal = runtime.signal ? AbortSignal.any([deadline, runtime.signal]) : deadline
   let draft: PlanningDraft | null = null
-  let calls = 0, proposals = 0
+  let calls = 0, proposals = 0, modelCalls = 0
 
   /** A deadline phrase from the user («до пятницы») is resolved by the rule parser, not by the model. */
   const resolveDate = (value: string) => {
@@ -117,9 +121,9 @@ async function runAgent(service: PlanningService, profileId: string, request: Re
     return due
   }
   const saveDraft = (items: DraftItem[], note: string) => {
+    signal.throwIfAborted()
     if (++proposals > agentBudget.proposals) throw new Error('Лимит черновиков исчерпан — заверши ответ текстом')
-    if (draft) service.cancelDraft(profileId, draft.id)
-    draft = service.saveProposal(profileId, request.message, items, [note])
+    draft = { id: randomUUID(), text: request.message, items, notes: [note], method: 'agent', question: null, createdAt: service.now().toISOString() }
     return draft
   }
   const occurrencesIn = (from: string, to: string) => service.occurrences(profileId, dayRange(from, timeZone).start, dayRange(to, timeZone).end)
@@ -261,11 +265,23 @@ async function runAgent(service: PlanningService, profileId: string, request: Re
       },
     },
   }
+  const research = service.research && createSectionResearchTool(service.research, 'planning', profileId, signal)
+  if (research) tools.research = {
+    description: research.description,
+    schema: research.schema,
+    run: async args => ({ result: await research.execute(args), summary: 'Получен ответ исследователя.' }),
+  }
+  if (runtime.intent === 'read') {
+    delete tools.propose
+    delete tools.plan_blocks
+    delete tools.research
+  }
   const specs: ToolSpec[] = Object.entries(tools).map(([name, tool]) => ({ name, description: tool.description, parameters: z.toJSONSchema(tool.schema, { io: 'input' }) as Record<string, unknown> }))
 
   async function execute(name: string, raw: unknown) {
     const started = performance.now()
     try {
+      signal.throwIfAborted()
       if (++calls > agentBudget.toolCalls) throw new Error('Бюджет инструментов исчерпан — ответь по собранным данным')
       const tool = tools[name]
       if (!tool) throw new Error(`Нет инструмента ${name}`)
@@ -294,54 +310,76 @@ plan_blocks и propose создают только черновик, это бе
   // A ready-made calendar of the next two weeks: the model looks dates up instead of computing them.
   const context = { today, weekday: weekdayName(today), now: localTime(now, timeZone), timeZone, workHours: `${settings.workStart}–${settings.workEnd}`, nextDays: Array.from({ length: 14 }, (_, index) => `${addDays(today, index)} ${weekdayName(addDays(today, index))}`) }
   const messages: ChatMessage[] = [
-    { role: 'system', content: system },
+    { role: 'system', content: runtime.intent === 'read' ? 'Ответь на вопрос по данным календаря. Используй только инструменты чтения.' : system },
     ...request.history.slice(-6).map((turn) => ({ role: turn.role, content: turn.content.slice(0, 2000) }) as ChatMessage),
     { role: 'user', content: `${request.message}\n\nКонтекст: ${JSON.stringify(context)}` },
   ]
 
-  let answer = ''
+  let answer = '', interrupted = false
   try {
     for (let turn = 0; turn < agentBudget.modelTurns && !signal.aborted; turn++) {
       const last = turn === agentBudget.modelTurns - 1 || calls >= agentBudget.toolCalls
       if (last) messages.push({ role: 'user', content: 'Инструменты больше недоступны. Ответь пользователю по уже собранным данным.' })
-      const reply = await model.chat(messages, last ? [] : specs, signal)
+      const available = research?.available === false ? specs.filter(tool => tool.name !== research.name) : specs
+      modelCalls++
+      const reply = await model.chat(messages, last ? [] : available, signal)
       const content = reply.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
       if (!reply.calls.length || last) { answer = content; break }
       messages.push({ role: 'assistant', content, calls: reply.calls })
       for (const call of reply.calls) messages.push({ role: 'tool', callId: call.id, name: call.name, content: await execute(call.name, call.arguments) })
     }
   } catch (error) {
+    interrupted = true
     notes.push(`Модель недоступна или прервана: ${error instanceof Error ? error.message.slice(0, 160) : 'ошибка'}.`)
   }
+  runtime.signal?.throwIfAborted()
+  if (research && steps.some(step => step.tool === research.name)) {
+    // The server attaches citations. Keep planning prose on mixed turns when it contains no model-authored links.
+    const mixed = steps.some(step => step.tool !== 'research' && step.status === 'ok')
+    const planningText = mixed ? answer.split(/(?:^|\n)\s*(?:#{1,6}\s*)?источники(?=\s|:|$)/iu)[0]
+      .split('\n').filter(line => !/https?:|www\.|\]\(|<a\s|\[\d+\]/iu.test(line)).join('\n').trim() : ''
+    answer = [planningText || (draft ? 'Проверьте и сохраните предложенный черновик.' : ''), research.text || 'Получить подтверждённый ответ по источникам не удалось.'].filter(Boolean).join('\n\n')
+  }
+  const outcome = (!answer || interrupted) && !draft ? 'error' : interrupted || steps.some(step => step.status === 'error') ? 'limited' : 'ok'
   if (!answer) answer = draft ? 'Подготовил черновик — проверьте пункты ниже и сохраните.' : 'Не удалось получить ответ модели. Попробуйте переформулировать или задать вопрос проще: «что у меня завтра», «когда я свободен на 2 часа».'
   notes.push(`Агент: ${steps.length} вызовов инструментов${steps.some((step) => step.status === 'error') ? `, из них с ошибкой ${steps.filter((step) => step.status === 'error').length}` : ''}.`)
-  return { answer, draft: draft as PlanningDraft | null, steps, notes }
+  runtime.signal?.throwIfAborted()
+  const prepared = draft as PlanningDraft | null
+  const saved = prepared && service.saveProposal(profileId, prepared.text, prepared.items, prepared.notes, prepared.id)
+  return { answer, draft: saved, steps, notes, modelCalls, outcome } as const
 }
 
 /** Entry point for the website, Telegram and other agents. */
-export async function answerRequest(service: PlanningService, profileId: string, input: unknown, model?: ToolModel): Promise<AssistantReply> {
+export async function answerRequest(service: PlanningService, profileId: string, input: unknown, model?: ToolModel, runtime: PlanningRuntime = {}): Promise<AssistantReply> {
+  runtime.signal?.throwIfAborted()
   const request = assistantRequestSchema.parse(input)
   const settings = service.settings(profileId)
   const context = { now: service.now(), timeZone: settings.timeZone }
   const base = { id: randomUUID(), message: request.message, createdAt: service.now().toISOString() }
-  const decision: Dispatch = request.mode === 'agent' ? { route: 'agent', reason: 'Агент вызван явно.' } : dispatch(request.message, context, request.history.length > 0)
+  const decision: Dispatch = request.mode === 'agent' ? { route: 'agent', reason: 'Агент вызван явно.' } : model && service.research && requestsSectionResearch(request.message)
+    ? { route: 'agent', reason: 'Для вопроса нужны источники за пределами календаря.' }
+    : dispatch(request.message, context, request.history.length > 0)
 
+  if (runtime.intent === 'read' && decision.route === 'draft') {
+    decision.route = /задач/iu.test(request.message) ? 'tasks' : 'agent'
+    decision.reason = 'Пользователь запросил данные календаря.'
+  }
   if (decision.route === 'agent') {
     if (!model) {
       const fallback = request.mode === 'agent' ? { route: 'help' as const, reason: 'Модель не настроена.' } : { ...dispatch(request.message.replace(/[?]/g, ''), context), reason: 'Модель не настроена — выполнен ближайший сценарий без неё.' }
-      if (fallback.route === 'agent' || fallback.route === 'help') {
-        return { ...base, route: 'help', draft: null, steps: [], model: null, notes: [decision.reason, 'Модель не настроена: задайте PLANNING_LLM_MODEL в backend/.env.'],
+      if (fallback.route === 'agent' || fallback.route === 'help' || (runtime.intent === 'read' && fallback.route === 'draft')) {
+        return { ...base, route: 'help', outcome: 'error', draft: null, steps: [], model: null, notes: [decision.reason, 'Модель не настроена: задайте PLANNING_LLM_MODEL в backend/.env.'],
           answer: 'Для такого запроса нужна модель, а она не настроена. Без неё я умею: «что у меня завтра», «план на неделю», «когда я свободен на 2 часа», «какие задачи просрочены», а также добавлять дела фразами вроде «завтра в 15 созвон».' }
       }
-      return answerRoute(service, profileId, request, fallback, base, [decision.reason, fallback.reason])
+      return answerRoute(service, profileId, request, fallback, base, [decision.reason, fallback.reason], runtime)
     }
-    const result = await runAgent(service, profileId, request, model)
-    return { ...base, route: 'agent', answer: result.answer, draft: result.draft, steps: result.steps, model: model.model, notes: [decision.reason, ...result.notes] }
+    const result = await runAgent(service, profileId, request, model, runtime)
+    return { ...base, route: 'agent', outcome: result.outcome, modelCalls: result.modelCalls, answer: result.answer, draft: result.draft, steps: result.steps, model: model.model, notes: [decision.reason, ...result.notes] }
   }
-  return answerRoute(service, profileId, request, decision, base, [decision.reason])
+  return answerRoute(service, profileId, request, decision, base, [decision.reason], runtime)
 }
 
-async function answerRoute(service: PlanningService, profileId: string, request: Request, decision: Dispatch, base: Pick<AssistantReply, 'id' | 'message' | 'createdAt'>, notes: string[]): Promise<AssistantReply> {
+async function answerRoute(service: PlanningService, profileId: string, request: Request, decision: Dispatch, base: Pick<AssistantReply, 'id' | 'message' | 'createdAt'>, notes: string[], runtime: PlanningRuntime): Promise<AssistantReply> {
   const settings = service.settings(profileId)
   const today = service.today(profileId)
   const reply = (route: AssistantRoute, answer: string, draft: PlanningDraft | null = null): AssistantReply => ({ ...base, route, answer, draft, steps: [], model: null, notes })
@@ -351,7 +389,7 @@ async function answerRoute(service: PlanningService, profileId: string, request:
     case 'free_slots': return reply('free_slots', slotsText(service, profileId, decision.date ?? today, decision.days ?? 5, decision.minutes ?? 60))
     case 'tasks': return reply('tasks', tasksText(service.tasks(profileId), service.now(), settings.timeZone))
     default: {
-      const draft = await service.createDraft(profileId, { text: request.message })
+      const draft = await service.createDraft(profileId, { text: request.message }, runtime.signal)
       if (draft.method !== 'parser') notes.push('Для сложной фразы использована модель, даты вычислены правилами.')
       return reply('draft', draftText(draft, settings.timeZone), draft)
     }

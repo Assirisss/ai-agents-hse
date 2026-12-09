@@ -1,3 +1,6 @@
+import type { ModelUsage } from '../../../shared/orchestrator.js'
+import { measureCall } from '../llm/usage.js'
+import type { SectionResearch } from '../research/section-tool.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { AgentReply, Draft, DraftInput, FinanceChatResult, FinanceConversation, FinanceConversationSummary, FinanceSnapshot, OperationFilter } from '../../../shared/finance.js'
@@ -10,21 +13,29 @@ import { runFinanceCommands } from './commands.js'
 import { runFinanceAgent } from './agent.js'
 
 export const financeChatRequestSchema = z.object({ turnId: z.string().uuid(), expectedRevision: z.number().int().nonnegative(), text: z.string().trim().min(1).max(4000) }).strict()
-type Runtime = { activeDraftId?: string; signal?: AbortSignal; onProgress?: (value: { message: string }) => void }
+type Runtime = { usage?: ModelUsage; readOnly?: boolean; activeDraftId?: string; signal?: AbortSignal; onProgress?: (value: { message: string }) => void }
 
 /** Model/tool work runs on a private snapshot. Only a completed turn is committed to Postgres. */
 export class FinanceChatService {
+  research?: SectionResearch
   private pending = new Set<string>()
   constructor(private finance: FinanceService, private planner?: ResearchPlanner, private clock = () => new Date()) {}
+  async pendingDraft(profileId: string, id: string) {
+    return (await this.finance.store.read(profileSchema.parse(profileId))).drafts.find(draft => draft.id === id && draft.status === 'pending')
+  }
   async list(profileId: string): Promise<FinanceConversationSummary[]> {
     const data = await this.finance.store.read(profileSchema.parse(profileId))
     return data.conversations.map(({ id, title, revision, updatedAt }) => ({ id, title, revision, updatedAt })).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,40)
   }
-  async create(profileId: string): Promise<FinanceConversation> {
+  async create(profileId: string, id: string = randomUUID()): Promise<FinanceConversation> {
     const now = this.clock().toISOString()
-    const conversation: FinanceConversation = { id: randomUUID(), title: 'Новый диалог', revision: 0, createdAt: now, updatedAt: now, messages: [], activeDraftId: null, filter: {} }
-    await this.finance.store.transact(profileSchema.parse(profileId), data => { data.conversations.push(conversation) })
-    return conversation
+    const conversation: FinanceConversation = { id, title: 'Новый диалог', revision: 0, createdAt: now, updatedAt: now, messages: [], activeDraftId: null, filter: {} }
+    return this.finance.store.transact(profileSchema.parse(profileId), data => {
+      const existing = data.conversations.find(item => item.id === id)
+      if (existing) return existing
+      data.conversations.push(conversation)
+      return conversation
+    })
   }
   async get(profileId: string,id: string) { const data = await this.finance.store.read(profileSchema.parse(profileId)); return this.find(data,id) }
   private find(data: FinanceSnapshot,id:string) { const value=data.conversations.find(item=>item.id===id); if(!value) throw new FinanceError('Диалог не найден в этом профиле',404); return value }
@@ -48,20 +59,32 @@ export class FinanceChatService {
       const stagedStore=new MemoryFinanceStore()
       await stagedStore.transact(profileId,value=>Object.assign(value,structuredClone(data)))
       const staged=new FinanceService(stagedStore,undefined,undefined,{now:this.clock})
-      const port=financePort(staged,profileId)
+      const port=financePort(staged,profileId,this.research)
+      if (runtime.readOnly) {
+        const rejectWrite = async () => { throw new FinanceError('Запрошено только чтение финансовых данных.') }
+        port.createDraft = rejectWrite
+        port.updateDraft = rejectWrite
+      }
       let evidenceFilter:OperationFilter|undefined
       const readOperations=port.operations,readStats=port.stats
       port.operations=async filter=>{evidenceFilter=filter;return readOperations(filter)}
       port.stats=async range=>{evidenceFilter=range;return readStats(range)}
       const activeDraft=data.drafts.find(item=>item.id===(runtime.activeDraftId || original.activeDraftId) && item.status==='pending')
       this.progress(runtime,'Проверяем, можно ли выполнить запрос обычными инструментами')
-      let reply=await runFinanceCommands(port,request.text,{now:this.clock(),activeDraft,filter:original.filter})
+      let reply=await runFinanceCommands(port,request.text,{researchAvailable:Boolean(this.research && this.planner),now:this.clock(),activeDraft,filter:original.filter})
       signal.throwIfAborted()
       if(!reply) {
         this.progress(runtime,'Агент выбирает инструменты для сложного запроса')
         const update=port.updateDraft
         port.updateDraft=(draftId,input)=>update(draftId,{...input,provenance:this.modelProvenance(input)})
-        reply=await runFinanceAgent(port,request.text,{planner:this.planner,signal,now:this.clock(),history:original.messages.map(message=>({role:message.role,text:message.text})),activeDraft,filter:original.filter})
+        const usage = runtime.usage
+        const session = usage && (this.planner?.forRun?.() ?? this.planner)
+        const planner: ResearchPlanner | undefined = session && usage
+          ? { provider: session.provider, next: (...args) => measureCall(usage, () => session.next(...args)) }
+          : this.planner
+        const history = original.messages.filter(message => runtime.readOnly === undefined || !message.reply?.steps.some(step => step.tool === 'research'))
+          .map(message => ({ role: message.role, text: message.text }))
+        reply=await runFinanceAgent(port,request.text,{planner,signal,now:this.clock(),history,activeDraft,filter:original.filter})
         reply.method ||= 'model'
         if(evidenceFilter && !reply.evidence?.length) {
           const operations=await readOperations(evidenceFilter)

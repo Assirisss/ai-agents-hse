@@ -213,8 +213,10 @@ export class FinanceTelegramBot {
       }
       if (this.port.chat && text) {
         const result = await this.port.chat(profileId, text, `telegram-update-${update.update_id}`)
-        if (result.draft) await this.showDraft(profileId, chatId, result.draft)
-        else {
+        if (result.draft) {
+          if (result.steps.some(step => step.tool === 'research' && step.status === 'ok')) await this.client.sendText(chatId, result.text)
+          await this.showDraft(profileId, chatId, result.draft)
+        } else {
           const ids = new Set(result.evidence?.flatMap(item => item.operationIds) || [])
           const operations = state.operations.filter(item => ids.has(item.id)).sort((a, b) => b.date.localeCompare(a.date))
           const evidence = operations.slice(0, 10).map(item => `${item.date} · ${money(item.amount)} · ${item.description || (item.kind === 'income' ? 'доход' : item.kind === 'expense' ? 'расход' : 'перевод')}`)

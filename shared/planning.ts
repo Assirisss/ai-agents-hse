@@ -252,6 +252,8 @@ export type AssistantRequest = {
 }
 export type AssistantStep = { tool: string; status: 'ok' | 'error'; summary: string; durationMs: number }
 export type AssistantReply = {
+  modelCalls?: number
+  outcome?: 'ok' | 'limited' | 'error'
   id: string
   message: string
   route: AssistantRoute

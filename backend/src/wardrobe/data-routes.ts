@@ -44,9 +44,9 @@ export function registerWardrobeDataRoutes(app: FastifyInstance, store: Wardrobe
   app.delete(`${base}/garments/:id`, async (request, reply) => {
     try { store.removeGarment(params.parse(request.params).id); return reply.code(204).send() } catch (error) { return fail(reply, error) }
   })
-  app.get(`${base}/garments/:id/photo/:variant`, async (request, reply) => {
+  for (const collection of ['garments', 'wishlist'] as const) app.get(`${base}/${collection}/:id/photo/:variant`, async (request, reply) => {
     const parsed = z.object({ id, variant: z.enum(['display', 'original']) }).safeParse(request.params)
-    const file = parsed.success ? store.photoFile(parsed.data.id, parsed.data.variant) : null
+    const file = parsed.success ? store.photoFile(parsed.data.id, parsed.data.variant, collection) : null
     if (!file) return reply.code(404).send({ error: 'Фотография не найдена.' })
     // The URL carries the photo version, so the browser may keep it as long as it likes.
     return reply.type(file.type).header('Cache-Control', 'private, max-age=31536000, immutable').header('X-Content-Type-Options', 'nosniff')
@@ -87,11 +87,11 @@ export function registerWardrobeDataRoutes(app: FastifyInstance, store: Wardrobe
 
   /* Wishlist */
   app.get(`${base}/wishlist`, guarded(() => store.wishlist()))
-  app.put(`${base}/wishlist/:id`, { bodyLimit: 50_000 }, async (request, reply) => {
+  app.put(`${base}/wishlist/:id`, withPhoto, async (request, reply) => {
     try {
-      const item = wishlistSchema.parse(request.body)
+      const { photo, importIfAbsent, ...item } = wishlistSchema.extend({ photo: photoUploadSchema.optional(), importIfAbsent: z.boolean().optional() }).parse(request.body)
       if (item.id !== params.parse(request.params).id) throw new WardrobeDataError('Идентификатор покупки не совпадает.')
-      return store.saveWishlistItem(item)
+      return store.saveWishlistItem(item, photo ? await decodePhoto(photo) : undefined, importIfAbsent)
     } catch (error) { return fail(reply, error) }
   })
   app.delete(`${base}/wishlist/:id`, async (request, reply) => {
@@ -102,6 +102,12 @@ export function registerWardrobeDataRoutes(app: FastifyInstance, store: Wardrobe
       const body = z.object({ garment: garmentSchema, photo: photoUploadSchema }).parse(request.body)
       return store.purchase(params.parse(request.params).id, body.garment, await decodePhoto(body.photo))
     } catch (error) { return fail(reply, error) }
+  })
+
+  app.get('/api/wardrobe/agent/attachments/:id', async (request, reply) => {
+    const image = store.productImage(params.parse(request.params).id)
+    if (!image) return reply.code(404).send({ error: 'Фото товара больше недоступно.' })
+    return reply.type(image.type).header('X-Content-Type-Options', 'nosniff').send(Buffer.from(image.bytes))
   })
 
   /* Stylist cards */

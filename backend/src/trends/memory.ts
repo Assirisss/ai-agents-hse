@@ -8,6 +8,10 @@ import { profileIdSchema, profileSchema, moduleContextSchema } from './schema.js
 export const emptyProfile = (id: string): TrendProfile => ({ id, interests: [], goals: [], context: [], excludedTopics: [], experience: '', allowInterestQueries: false, updatedAt: '' })
 export const words = (text: string) => [...new Set(text.toLocaleLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])].slice(0, 40)
 
+export function readModuleContexts(db: DatabaseSync, id: string): UserModuleContext[] {
+  return db.prepare('SELECT value FROM module_contexts WHERE profile_id=? ORDER BY module').all(id).map((row) => JSON.parse(String(row.value)) as UserModuleContext)
+}
+
 export class TrendMemory {
   private db: DatabaseSync
   private closed = false
@@ -40,7 +44,7 @@ export class TrendMemory {
     return profile
   }
   moduleContexts(id: string): UserModuleContext[] {
-    return this.db.prepare('SELECT value FROM module_contexts WHERE profile_id=? ORDER BY module').all(id).map((row) => JSON.parse(String(row.value)) as UserModuleContext)
+    return readModuleContexts(this.db, id)
   }
   saveModuleContext(id: string, value: unknown): UserModuleContext {
     profileIdSchema.parse(id)

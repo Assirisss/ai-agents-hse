@@ -6,7 +6,7 @@ const location = z.enum(['home', 'gym', 'outdoors', 'other'])
 export const healthAiInputSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('parse-workout'), text: text.min(1), date: dateSchema }).strict(),
   z.object({ operation: z.literal('recognize-food'), text: text.default(''), photo: z.string().max(8 * 1024 * 1024 + 100), mode: z.enum(['dish', 'label']), date: dateSchema }).strict(),
-  z.object({ operation: z.literal('explain-progress'), to: dateSchema, days: z.union([z.literal(7), z.literal(30), z.literal(90)]), exerciseId: identifier.optional() }).strict(),
+  z.object({ operation: z.literal('explain-progress'), text: z.string().max(1000).optional(), to: dateSchema, days: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(90)]), exerciseId: identifier.optional() }).strict(),
   z.object({ operation: z.literal('suggest-workout'), text: text.min(1), date: dateSchema, location, minutes: z.number().int().min(5).max(180), equipment: z.string().trim().min(1).max(500), experience: z.enum(['beginner', 'regular']) }).strict(),
 ])
 const name = z.string().trim().min(1).max(120)

@@ -126,3 +126,30 @@ void test('SecondBrain import copies items with photos into the database once', 
     assert.equal((await app.inject(item.photo.displayUrl)).headers['content-type'], 'image/webp')
   } finally { await app.close() }
 })
+
+void test('pre-photo wishlist survives migration; photo, receipt and cutout survive edits and restart', async () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'wishlist-')), 'wardrobe.sqlite')
+  const item = { id: 'old', name: 'Лоферы', category: 'shoes', priceMinor: 12500, currency: 'EUR', priority: 'normal', url: 'https://shop.example/loafers', notes: 'Тренд', status: 'planned', createdAt: at, updatedAt: at }
+  const old = new DatabaseSync(path)
+  old.exec('CREATE TABLE wishlist (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT NOT NULL)')
+  old.prepare('INSERT INTO wishlist VALUES(?,?,?)').run(item.id, JSON.stringify(item), at)
+  old.close()
+  const { app } = setup(path)
+  const original = await photo()
+  const payload = { kind: 'product', id: 'action', item: { ...item, id: 'new' }, photo: { ...original, processing: 'background-removed', display: (await png('#ffaa22')).toString('base64') } }
+  try {
+    assert.deepEqual((await app.inject('/api/wardrobe/data/wishlist')).json(), [item])
+    for (let i = 0; i < 2; i++) assert.equal((await app.inject({ method: 'POST', url: '/api/wardrobe/data/actions', payload })).statusCode, 200)
+    assert.equal((await app.inject({ method: 'PUT', url: '/api/wardrobe/data/wishlist/new', payload: { ...item, id: 'new', notes: 'Изменено' } })).statusCode, 200)
+  } finally { await app.close() }
+  const second = setup(path)
+  try {
+    const rows = (await second.app.inject('/api/wardrobe/data/wishlist')).json()
+    assert.equal(rows.length, 2)
+    const saved = rows.find((row: typeof item) => row.id === 'new')
+    assert.equal(saved.photo.processing, 'background-removed')
+    assert.equal(saved.notes, 'Изменено')
+    assert.deepEqual((await second.app.inject(saved.photo.displayUrl)).rawPayload, Buffer.from(payload.photo.display, 'base64'))
+    assert.deepEqual((await second.app.inject(saved.photo.originalUrl)).rawPayload, Buffer.from(original.original, 'base64'))
+  } finally { await second.app.close() }
+})

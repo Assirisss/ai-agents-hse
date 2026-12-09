@@ -13,11 +13,15 @@ import { readLimitedText } from './http.js'
 
 export type PublicResponse = { status: number; headers: Record<string, string>; text: string; url: string }
 export type Resolver = (host: string) => Promise<{ address: string; family: number }[]>
-export type Transport = (url: URL, address: { address: string; family: number }, signal: AbortSignal) => Promise<PublicResponse>
+export type Transport = (url: URL, address: { address: string; family: number }, signal: AbortSignal, browser?: boolean) => Promise<PublicResponse>
 export type SearchOptions = { windowDays: number; referenceTime: string }
+export interface SearchObserver {
+  onGap?: (message: string) => void
+  onWebUsage?: (costUsd: number) => void
+}
 export interface WebResearch {
   readonly provider: string
-  search(query: string, signal: AbortSignal, options?: SearchOptions): Promise<WebFinding[]>
+  search(query: string, signal: AbortSignal, options?: SearchOptions, observer?: SearchObserver): Promise<WebFinding[]>
   read(item: WebFinding, signal: AbortSignal): Promise<WebFinding>
   papers?(query: string, signal: AbortSignal, options?: SearchOptions): Promise<WebFinding[]>
 }
@@ -26,7 +30,19 @@ export function isPublicAddress(address: string): boolean {
   try { return ipaddr.process(address).range() === 'unicast' } catch { return false }
 }
 
-function transport(url: URL, address: { address: string; family: number }, signal: AbortSignal): Promise<PublicResponse> {
+/** Socket and TLS failures carry OpenSSL internals in their message; the trace and the model get a short reason instead. */
+export function networkError(error: Error & { code?: string }): Error {
+  if (error.name === 'AbortError') return error
+  const code = error.code || ''
+  const reason = /CERT|SSL|TLS|ERR_OSSL/i.test(code) || /ssl|tls|decrypt|certificate|handshake/i.test(error.message) ? 'Не удалось установить защищённое соединение с сайтом'
+    : code === 'ENOTFOUND' || code === 'EAI_AGAIN' ? 'Адрес сайта не найден'
+    : code === 'ETIMEDOUT' || code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' ? 'Сайт не отвечает'
+    : code === 'ECONNRESET' || code === 'EPIPE' ? 'Сайт оборвал соединение'
+    : /^[\p{Script=Cyrillic}\s\d.,:;«»()-]+$/u.test(error.message) ? error.message : 'Сетевая ошибка при чтении сайта'
+  return Object.assign(new Error(reason), { code })
+}
+
+function transport(url: URL, address: { address: string; family: number }, signal: AbortSignal, browser = false): Promise<PublicResponse> {
   return new Promise((resolve, reject) => {
     const send = url.protocol === 'https:' ? httpsRequest : httpRequest
     // Connect directly to the checked address, with the original Host and TLS SNI.
@@ -34,13 +50,17 @@ function transport(url: URL, address: { address: string; family: number }, signa
     const req = send({
       protocol: url.protocol, hostname: address.address, family: address.family, port: url.port || undefined,
       servername: url.hostname, path: `${url.pathname}${url.search}`, agent: false, signal,
-      headers: { Host: url.host, 'User-Agent': 'AIAgentsHSE/0.2 (research reader)', Accept: 'text/html, application/xhtml+xml, application/rss+xml, application/xml, text/xml, application/json' },
+      headers: {
+        Host: url.host, 'User-Agent': browser ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' : 'Mozilla/5.0 (compatible; AIAgentsHSE/0.3; +research reader)',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'ru,en;q=0.8',
+      },
     }, (response) => {
       const status = response.statusCode || 500
       const headers: Record<string, string> = {}
       for (const key of ['location', 'content-type']) headers[key] = String(response.headers[key] || '')
       if (status >= 300 && status < 400) { response.resume(); resolve({ status, headers, text: '', url: url.toString() }); return }
-      if (status !== 200) { response.resume(); reject(new Error(`Сайт ответил HTTP ${status}`)); return }
+      if (status !== 200) { response.resume(); resolve({ status, headers, text: '', url: url.toString() }); return }
       if (!/html|xml|json|text\/plain/i.test(headers['content-type'])) { response.resume(); reject(new Error('Поддерживаются только HTML, XML, JSON и текст')); return }
       const chunks: Buffer[] = []
       let size = 0
@@ -50,9 +70,9 @@ function transport(url: URL, address: { address: string; family: number }, signa
         chunks.push(chunk)
       })
       response.on('end', () => resolve({ status, headers, text: Buffer.concat(chunks).toString('utf8'), url: url.toString() }))
-      response.on('error', reject)
+      response.on('error', (error) => reject(networkError(error)))
     })
-    req.on('error', reject)
+    req.on('error', (error) => reject(networkError(error)))
     req.end()
   })
 }
@@ -62,6 +82,7 @@ export class PublicWebReader {
   async get(value: string, outerSignal?: AbortSignal): Promise<PublicResponse> {
     let url = new URL(value)
     const signal = outerSignal ? AbortSignal.any([outerSignal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000)
+    let browser = false
     for (let attempt = 0; attempt <= 3; attempt++) {
       signal.throwIfAborted()
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || (url.port && !['80', '443'].includes(url.port))) throw new Error('Недопустимый адрес страницы')
@@ -75,7 +96,11 @@ export class PublicWebReader {
       signal.throwIfAborted()
       if (!addresses.length || addresses.some((item) => !isPublicAddress(item.address))) throw new Error('Сайт указывает на непубличный IP-адрес')
       const pinned = addresses.find((item) => item.family === 4) || addresses[0]
-      const response = await this.send(url, pinned, signal)
+      let response = await this.send(url, pinned, signal, browser)
+      if (response.status === 403 && !browser) {
+        browser = true
+        response = await this.send(url, pinned, signal, true)
+      }
       if (response.status >= 300 && response.status < 400) {
         if (!response.headers.location) throw new Error('Редирект без адреса')
         url = new URL(response.headers.location, url)
@@ -121,7 +146,7 @@ export function parsePage(html: string, previous: WebFinding): WebFinding {
   const text = plainText(main.text()).slice(0, 12000)
   if (/access denied|just a moment|captcha|доступ (ограничен|запрещён)|verify you are human/i.test(title)) throw new Error('Сайт ограничил автоматический доступ; защитная страница не считается публикацией')
   if (text.length < 80) throw new Error('На странице недостаточно доступного текста')
-  return { ...previous, title, text, snippet: text.slice(0, 600), publishedAt: date, read: true }
+  return { ...previous, title, text, snippet: text.slice(0, 600), publishedAt: date ?? previous.publishedAt, read: true }
 }
 
 export class PublicSearch implements WebResearch {
@@ -129,7 +154,7 @@ export class PublicSearch implements WebResearch {
   constructor(private reader = new PublicWebReader(), private searxUrl?: string, private fetcher: typeof fetch = fetch) { this.provider = searxUrl ? 'searxng' : 'google-news-rss' }
   async search(query: string, signal: AbortSignal, options?: SearchOptions): Promise<WebFinding[]> {
     const discoveredAt = new Date().toISOString()
-    let items: { title: string; url: string; snippet: string; publisherId?: string }[]
+    let items: { title: string; url: string; snippet: string; publisherId?: string; feedExcerpt?: boolean }[]
     if (this.searxUrl) {
       const url = new URL('search', this.searxUrl.endsWith('/') ? this.searxUrl : `${this.searxUrl}/`)
       url.searchParams.set('q', query); url.searchParams.set('format', 'json')
@@ -145,7 +170,20 @@ export class PublicSearch implements WebResearch {
       const response = await this.reader.get(url.toString(), signal)
       const newsParser = new Parser<Record<string, never>, { newsSource?: { $?: { url?: string } }[] }>({ customFields: { item: [['source', 'newsSource', { keepArray: true }]] } })
       const feed = await newsParser.parseString(response.text)
-      items = feed.items.slice(0, 8).map((item) => ({ title: item.title || '', url: item.link || '', snippet: item.contentSnippet || item.content || '', publisherId: (() => { try { return new URL(item.newsSource?.[0]?.$?.url || '').hostname.replace(/^www\./, '') } catch { return undefined } })() }))
+      items = feed.items.slice(0, 8).map(item => {
+        const publisher = canonicalUrl(item.newsSource?.[0]?.$?.url || '')
+        const publisherId = publisher ? new URL(publisher).hostname.replace(/^www\./, '') : undefined
+        const $ = load(item.content || '')
+        const original = $('a[href]').toArray().map(a => canonicalUrl($(a).attr('href') || '')).find(url =>
+          url && publisherId && new URL(url).hostname.replace(/^www\./, '') === publisherId && new URL(url).pathname !== '/')
+        const title = plainText(item.title || '')
+        // Google News typically repeats linked headlines and a publisher name. Neither is article text.
+        $('a, font, script, style').remove()
+        const remainder = plainText($.text()).replace(title, '').trim()
+        const attributable = !!publisherId && remainder.split(/\s+/u).length >= 4 && /[.!?](?:\s|$)/u.test(remainder)
+        return { title, url: original || item.link || '', snippet: attributable ? remainder : item.contentSnippet || title,
+          publisherId, feedExcerpt: attributable }
+      })
     }
     const seen = new Set<string>()
     return items.flatMap((item) => {
@@ -156,7 +194,7 @@ export class PublicSearch implements WebResearch {
       if (terms.length && terms.filter((term) => text.includes(term)).length < Math.min(2, terms.length)) return []
       seen.add(url)
       // Search-feed timestamps are not trusted as article publication dates.
-      return [{ id: `web-${createHash('sha256').update(url).digest('hex').slice(0, 16)}`, title: plainText(item.title).slice(0, 300), url, snippet: plainText(item.snippet).slice(0, 1000), publishedAt: null, discoveredAt, sourceName: item.publisherId || new URL(url).hostname, publisherId: item.publisherId, kind: 'news' as const, readable: new URL(url).hostname !== 'news.google.com', read: false }]
+      return [{ id: `web-${createHash('sha256').update(url).digest('hex').slice(0, 16)}`, title: plainText(item.title).slice(0, 300), url, snippet: plainText(item.snippet).slice(0, 1000), publishedAt: null, discoveredAt, sourceName: item.publisherId || new URL(url).hostname, publisherId: item.publisherId, ...(item.feedExcerpt && { feedExcerpt: true }), kind: 'news' as const, readable: new URL(url).hostname !== 'news.google.com', read: false }]
     })
   }
   async papers(query: string, signal: AbortSignal, options?: SearchOptions): Promise<WebFinding[]> {

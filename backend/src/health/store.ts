@@ -18,7 +18,8 @@ const starterExercises = [
 export class HealthStore {
   private db: DatabaseSync
   private closed = false
-  constructor(path = ':memory:') {
+  constructor(path = ':memory:', readOnly = false) {
+    if (readOnly) { this.db = new DatabaseSync(path, { readOnly: true }); return }
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(path)
     if (path !== ':memory:') chmodSync(path, 0o600)
@@ -45,8 +46,8 @@ export class HealthStore {
       this.db.prepare('INSERT INTO ai_usage(month,requests) VALUES(?,1) ON CONFLICT(month) DO UPDATE SET requests=requests+1').run(month)
     })
   }
-  transaction<T>(work: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE')
+  transaction<T>(work: () => T, mode: 'read' | 'write' = 'write'): T {
+    this.db.exec(mode === 'read' ? 'BEGIN' : 'BEGIN IMMEDIATE')
     try { const result = work(); this.db.exec('COMMIT'); return result } catch (error) { this.db.exec('ROLLBACK'); throw error }
   }
   ensureProfile(profile: string) {

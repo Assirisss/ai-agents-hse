@@ -21,7 +21,16 @@ export function createChatAssets(namespace: string) {
     })
   }
   return {
-    get: (id: string) => transaction<ChatAsset | undefined>('readonly', store => store.get(id)),
+    async get(id: string): Promise<ChatAsset | undefined> {
+      const stored = await transaction<ChatAsset | undefined>('readonly', store => store.get(id))
+      if (stored || !/^product-[a-f0-9-]{36}$/i.test(id)) return stored
+      const response = await fetch('/api/wardrobe/agent/attachments/' + encodeURIComponent(id))
+      if (!response.ok) return undefined
+      const original = await response.blob()
+      const asset: ChatAsset = { id, name: 'Фото товара', createdAt: new Date().toISOString(), photo: { processing: 'original', display: original, original } }
+      await transaction('readwrite', store => store.put(asset))
+      return asset
+    },
     async put(asset: ChatAsset) { await transaction('readwrite', store => store.put(asset)) },
     async close() { (await database).close() },
   }

@@ -22,7 +22,7 @@ export class TrendResearchService {
   private web: WebResearch
   private planner?: ResearchPlanner
   constructor(
-    private collector = new FeedCollector(), private analyzer?: TrendAnalyzer, private clock = () => new Date(), options: ResearchOptions = {},
+    readonly collector = new FeedCollector(), private analyzer?: TrendAnalyzer, private clock = () => new Date(), options: ResearchOptions = {},
   ) { this.memory = options.memory || new TrendMemory(); this.web = options.web || new PublicSearch(); this.planner = options.planner }
 
   capabilities(): TrendCapabilities {

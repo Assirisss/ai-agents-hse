@@ -14,8 +14,10 @@ import { originalPhotoProcessor, PHOTO_ACCEPT } from './photoProcessor'
 import { useWardrobe } from './store'
 import { categories, colors, seasons } from './types'
 import type { GarmentPhoto } from './types'
-import { BlobImage, Board, Icon, rub, isSafeLink } from './ui'
+import { BlobImage, Board, Icon, isSafeLink } from './ui'
 
+
+import { wishlistPrice, saveWishlistPhoto } from './wishlistDomain'
 
 export default function StylistDrawer({ open, prompt, onClose }: { open: boolean; prompt: { text: string; nonce: number } | null; onClose: () => void }) {
   const s = useWardrobe()
@@ -84,7 +86,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
       for (const photo of attached) await assets.put({ ...photo, createdAt: user.createdAt })
       setMessages(current => [...current, user].slice(-40))
       setPhotos([])
-      const references = [...previous.flatMap(message => [...(message.attachments ?? []).map(item => item.id), ...(message.receipts ?? []).flatMap(item => item.imageId ? [item.imageId] : [])]), ...attached.map(item => item.id)].slice(-12)
+      const references = [...previous.flatMap(message => [...(message.attachments ?? []).map(item => item.id), ...(message.reply?.actions ?? []).flatMap(action => 'imageId' in action && action.imageId ? [action.imageId] : []), ...(message.receipts ?? []).flatMap(item => item.imageId ? [item.imageId] : [])]), ...attached.map(item => item.id)].slice(-12)
       const images = (await Promise.all([...new Set(references)].map(id => assets.get(id)))).filter(item => item !== undefined)
       const apply = async (action: WardrobeAction, photo?: GarmentPhoto) => { const message = await s.repository.applyAgentAction(action, photo); await s.reload(); return message }
       const execute = createChatToolExecutor({ repository: s.repository, assets, allowedImageIds: images.map(image => image.id), apply, onResult: result => {
@@ -94,7 +96,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
       } })
       const reply = await askStylist({
         message: text, turnId: user.id, history: conversationHistory(previous), snapshot: await readAgentSnapshot(s.repository), today: s.today,
-        allowTrends: true, trendTopic: 'мужская мода и одежда', currentImageIds: attached.map(image => image.id),
+        allowTrends: true, trendTopic: 'мода и одежда', currentImageIds: attached.map(image => image.id),
         attachments: images.map(image => ({ id: image.id, name: image.name.slice(0, 120), processing: image.photo.processing })), dayContext: dayContext(),
       }, controller.signal, step => { if (!controller.signal.aborted) setProgress(current => [...current, step].slice(-30)) }, execute)
       if (!controller.signal.aborted) setMessages(current => [...current, { id: crypto.randomUUID(), role: 'assistant' as const, text: reply.text, reply, createdAt: new Date().toISOString() }].slice(-40))
@@ -103,9 +105,14 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
     } finally { if (request.current === controller) { request.current = null; setBusy(false) } }
   }
 
-  async function applyAction(action: WardrobeAction, photo?: GarmentPhoto) {
+  async function applyAction(action: WardrobeAction, photo?: GarmentPhoto, cutout = false) {
+    setResults(current => ({ ...current, [action.id]: cutout ? 'Убираю фон…' : 'Сохраняю…' }))
     try {
-      const message = await s.repository.applyAgentAction(action, photo)
+      const message = (action.kind === 'product' || action.kind === 'purchase') && action.imageId
+        ? await saveWishlistPhoto(action, assets, s.repository, cutout)
+        : await s.repository.applyAgentAction(action, photo)
+      setMessages(current => current.map(m => m.reply?.actions.some(a => a.id === action.id)
+        ? { ...m, results: { ...m.results, [action.id]: { status: 'applied', message } } } : m))
       await s.reload()
       setResults(current => ({ ...current, [action.id]: message }))
       s.toast(message)
@@ -116,7 +123,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
     key ? `Что надеть на «${key.title}»?` : 'Что надеть сегодня?',
     'Собери образ из того, что я давно не носил',
     'Чего не хватает в моём гардеробе?',
-    'Что носят этой зимой?',
+    'Найди трендовую вещь, которой у меня нет',
   ]
   const lastTool = [...progress].reverse().find(step => step.phase === 'tool')
 
@@ -136,9 +143,9 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
         {message.role === 'user' ? <div className="w-msg-b">{message.text}</div>
           : <div className="w-msg-b w-md"><Markdown skipHtml allowedElements={['p', 'strong', 'em', 'ul', 'ol', 'li', 'blockquote', 'code', 'a', 'h3', 'h4', 'br']} unwrapDisallowed urlTransform={url => message.reply?.sources.some(source => source.url === url && isSafeLink(url)) ? url : ''} components={{ a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span> }}>{wardrobeDisplayText(message.text)}</Markdown></div>}
         {message.receipts?.map(receipt => receipt.garmentId ? <button key={receipt.id} className="w-link" onClick={() => s.openItem(receipt.garmentId!)}>Открыть вещь →</button> : null)}
-        {message.reply?.actions.map(action => <ActionCard key={action.id} action={action} result={results[action.id]} onApply={photo => void applyAction(action, photo)} />)}
+        {message.reply?.actions.map(action => <ActionCard key={action.id} action={action} assets={assets} result={message.results?.[action.id]?.message ?? results[action.id]} onApply={(photo, cutout) => void applyAction(action, photo, cutout)} />)}
         {message.reply?.sources.length ? <div className="w-sources">{message.reply.sources.filter(source => isSafeLink(source.url)).map(source => <a key={source.id} href={source.url} target="_blank" rel="noopener noreferrer">{source.sourceName}{source.publishedAt ? ` · ${new Date(source.publishedAt).toLocaleDateString('ru', { day: 'numeric', month: 'short' })}` : ''}</a>)}</div> : null}
-        {message.reply?.trace.length ? <details className="w-msg-trace"><summary className="w-mono">шаги стилиста · {message.reply.trace.length}</summary><div className="w-msg-steps">{message.reply.trace.map((step, index) => <span key={index} className={step.status === 'error' ? 'is-err' : ''}>{traceLabels[step.tool] ?? step.tool}</span>)}</div></details> : null}
+        {message.reply?.trace.length ? <details className="w-msg-trace"><summary className="w-mono">шаги стилиста · {message.reply.trace.length}</summary><div className="w-msg-steps">{message.reply.trace.map((step, index) => <span key={index} className={step.status === 'error' ? 'is-err' : ''} title={step.summary}>{traceLabels[step.tool] ?? step.tool}{step.tool === 'wardrobe_search' && step.status === 'ok' ? `: ${step.summary}` : ''}</span>)}</div></details> : null}
       </div>)}
       {busy ? <div className="w-msg w-msg--ai">
         <div className="w-msg-steps">{progress.filter(step => step.phase === 'tool' && step.status !== 'started').slice(-5).map((step, index) => <span key={index}>{traceLabels[step.tool!] ?? step.tool}</span>)}</div>
@@ -160,37 +167,44 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
   </aside>
 }
 
-function ActionCard({ action, result, onApply }: { action: WardrobeAction; result?: string; onApply: (photo?: GarmentPhoto) => void }) {
+function ActionCard({ action, assets, result, onApply }: { action: WardrobeAction; assets: ChatAssets; result?: string; onApply: (photo?: GarmentPhoto, cutout?: boolean) => void }) {
   const s = useWardrobe()
   const photoInput = useRef<HTMLInputElement>(null)
   const title = action.kind === 'outfit' ? action.name : action.kind === 'wear' ? action.outfitName : action.draft.name
-  const label = { outfit: 'Образ', purchase: 'В «Хочу купить»', garment: 'Новая вещь', update: 'Изменение вещи', wear: 'Отметка выхода' }[action.kind]
-  const button = { outfit: 'Сохранить образ', purchase: 'Добавить в желания', garment: 'Добавить фото', update: 'Применить', wear: 'Отметить' }[action.kind]
+  const label = { product: 'Трендовая вещь', outfit: 'Образ', purchase: 'В «Хочу купить»', garment: 'Новая вещь', update: 'Изменение вещи', wear: 'Отметка выхода' }[action.kind]
+  const button = { product: 'В список желаний', outfit: 'Сохранить образ', purchase: 'Добавить в желания', garment: 'Добавить фото', update: 'Применить', wear: 'Отметить' }[action.kind]
   const missing = action.kind === 'outfit' && action.garmentIds.some(id => !s.garments.some(item => item.id === id))
-  return <div className={`w-st-card ${result ? 'is-done' : ''}`}>
+  return <div className={`w-st-card ${action.kind === 'product' ? 'w-st-card-product' : ''} ${result ? 'is-done' : ''}`}>
+    {'imageId' in action && action.imageId ? <ChatPhoto id={action.imageId} assets={assets} alt={action.draft.name} /> : null}
     {action.kind === 'outfit' ? <div className="w-stage"><Board layers={arrangeLook(action.garmentIds, s.garments)} garments={s.garments} /></div> : null}
     <div className="w-st-card-b">
       <span className="w-kicker">{label}</span>
       <b>{title}</b>
       <p>{action.reason}</p>
-      {action.kind === 'purchase' ? <p className="w-mono w-faint">{categories[action.draft.category]} · {action.draft.priceMinor === null ? 'цена не указана' : rub(action.draft.priceMinor)}</p> : null}
+      {action.kind === 'product' ? <>
+        <p>{isSafeLink(action.draft.url) ? <a className="w-link" href={action.draft.url} target="_blank" rel="noopener noreferrer">{action.shop} ↗</a> : action.shop} · {action.offer ? new Intl.NumberFormat('ru', { style: 'currency', currency: action.offer.currency }).format(action.offer.amount) : 'цена не указана'}</p>
+        {isSafeLink(action.source.url) ? <a className="w-link" href={action.source.url} target="_blank" rel="noopener noreferrer">{action.source.sourceName} · {action.source.publishedAt?.slice(0, 10)}</a> : null}
+      </> : null}
+      {action.kind === 'purchase' ? <p className="w-mono w-faint">{categories[action.draft.category]} · {wishlistPrice(action.draft)}</p> : null}
       {action.kind === 'garment' || action.kind === 'update' ? <p className="w-mono w-faint">{categories[action.draft.category]} · {colors[action.draft.color].label} · {seasons[action.draft.season]}</p> : null}
       {action.kind === 'wear' ? <p className="w-mono w-faint">{formatWearDate(action.date)}</p> : null}
     </div>
-    {result ? <p className="w-st-card-res">{result}</p> : <div className="w-st-card-a">
+    {result ? <p className="w-st-card-res" role="status">{result}</p> : null}
+    {!result || result.startsWith('⚠') ? <div className="w-st-card-a">
       {action.kind === 'garment' ? <input ref={photoInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={async event => { const file = event.target.files?.[0]; if (file) onApply(await originalPhotoProcessor.process(file)) }} /> : null}
       <button className="w-btn w-btn-primary w-btn-sm" disabled={missing} onClick={() => action.kind === 'garment' ? photoInput.current?.click() : onApply()}>{button}</button>
+      {action.kind === 'product' ? <button className="w-btn w-btn-ghost w-btn-sm" onClick={() => onApply(undefined, true)}>Убрать фон и сохранить</button> : null}
       {action.kind === 'outfit' ? <button className="w-btn w-btn-ghost w-btn-sm" disabled={missing} onClick={() => s.openEditor({ ids: action.garmentIds, name: action.name })}>Изменить</button> : null}
-    </div>}
+    </div> : null}
   </div>
 }
 
-function ChatPhoto({ id, assets }: { id: string; assets: ChatAssets }) {
+function ChatPhoto({ id, assets, alt = 'Фото из сообщения' }: { id: string; assets: ChatAssets; alt?: string }) {
   const [photo, setPhoto] = useState<GarmentPhoto | null>(null)
   useEffect(() => {
     let active = true
     assets.get(id).then(asset => { if (active) setPhoto(asset?.photo ?? null) }).catch(() => undefined)
     return () => { active = false }
   }, [id, assets])
-  return photo ? <div className="w-studio w-studio--sm"><BlobImage blob={photo.display} alt="Фото из сообщения" /></div> : null
+  return photo ? <div className={id.startsWith('product-') ? 'w-product-image' : 'w-studio w-studio--sm'}><BlobImage blob={photo.display} alt={alt} /></div> : null
 }

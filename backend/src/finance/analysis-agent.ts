@@ -1,3 +1,4 @@
+import { createSectionResearchTool } from '../research/section-tool.js'
 import { z } from 'zod'
 import type { AgentReply, FinanceAnalysis, FinanceAnalysisFact, FinanceAnalysisKind, OperationFilter } from '../../../shared/finance.js'
 import type { AgentMessage, ResearchPlanner } from '../trends/planner.js'
@@ -14,7 +15,7 @@ const explanationSchema = z.object({
 
 /** Models choose investigation and the order of supported statements; arbitrary financial prose cannot introduce claims. */
 export async function runAnalysisAgent(port: AgentFinancePort, text: string, options: { kind: Exclude<FinanceAnalysisKind, 'breakdown'>; planner?: ResearchPlanner; now?: Date; signal?: AbortSignal; history?: { role: 'user' | 'assistant'; text: string }[]; filter?: OperationFilter }): Promise<AgentReply> {
-  if (!port.analyze) return { text: 'Инструменты подробного анализа недоступны в этом подключении.', steps: [], method: 'rules' }
+  if (!port.analyze) return { outcome: 'error', text: 'Инструменты подробного анализа недоступны в этом подключении.', steps: [], method: 'rules' }
   const now = options.now || new Date(), signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(options.signal ? [options.signal] : [])])
   signal.throwIfAborted()
   const resolution = resolveAnalysisRequest(text, options.kind, await port.accounts(), await port.categories(), now, options.filter)
@@ -23,6 +24,8 @@ export async function runAnalysisAgent(port: AgentFinancePort, text: string, opt
   const defaults = analysisPeriods(request, moscowToday(now))
   const fixed = { ...request, ...defaults.period, ...(request.kind === 'changes' ? { previousFrom: defaults.previousPeriod.from, previousTo: defaults.previousPeriod.to } : {}) }
   const tools = createAnalysisTools(port, fixed)
+  const research = port.research && createSectionResearchTool(port.research.service, 'finance', port.research.profileId, signal)
+  if (research) tools.push(research)
   const primary = tools.find(tool => tool.name === ({ changes: 'finance_compare_expenses', unusual: 'finance_unusual_expenses', recurring: 'finance_recurring_expenses', scenario: 'finance_spending_scenario', weekly: 'finance_weekly_summary' } as const)[options.kind])!
   const steps: AgentReply['steps'] = []
   const reports: FinanceAnalysis[] = []
@@ -49,7 +52,8 @@ export async function runAnalysisAgent(port: AgentFinancePort, text: string, opt
   if (planner) {
     try {
       for (let turn = 0; turn < 5 && steps.length < 10 && !selected; turn++) {
-        const result = await untilAborted(planner.next(messages, [...tools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })), {
+        const available = research?.available === false ? tools.filter(tool => tool !== research) : tools
+        const result = await untilAborted(planner.next(messages, [...available.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })), {
           name: 'finance_explain_analysis', description: 'Завершить исследование: выбрать и упорядочить factIds и hypothesisIds из уже полученных отчётов. Текст фактов и все суммы сохраняются точно. Выбери общий итог, затем вклад категорий и нужные детали.', parameters: z.toJSONSchema(explanationSchema) as Record<string, unknown>,
         }], signal), signal)
         if (!result.calls.length) break
@@ -67,6 +71,8 @@ export async function runAnalysisAgent(port: AgentFinancePort, text: string, opt
               // The primary summary is mandatory, so cherry-picked details cannot replace the period's totals.
               selected = [...new Map([...base.facts.filter(fact => fact.required), ...proposed].map(fact => [fact.id, fact])).values()]
               output = { ready: true }
+            } else if (research && call.name === research.name) {
+              output = await untilAborted(research.execute(input), signal)
             } else {
               const tool = tools.find(item => item.name === call.name)
               if (!tool) throw new Error('Доступны только инструменты анализа и завершающий инструмент')
@@ -88,7 +94,7 @@ export async function runAnalysisAgent(port: AgentFinancePort, text: string, opt
     ...base, facts: selected || base.facts,
     limitations: [...new Set([...reports.flatMap(report => report.limitations), ...(failed || planner && !selected ? ['Модель не завершила объяснение; показан полный результат обычных инструментов.'] : [])])],
   }
-  return { text: renderAnalysis(analysis), analysis, evidence: analysisEvidence(analysis), steps, method: planner && selected ? 'mixed' : 'rules', filter: { from: base.period.from, to: base.period.to, accountId: request.accountId, categoryId: request.categoryId, query: request.query } }
+  return { ...(failed || planner && !selected ? { outcome: 'limited' as const } : {}), text: [renderAnalysis(analysis), research?.text].filter(Boolean).join('\n\n'), ...(research?.evidence && { researchEvidence: research.evidence }), analysis, evidence: analysisEvidence(analysis), steps, method: planner && (selected || research?.evidence) ? 'mixed' : 'rules', filter: { from: base.period.from, to: base.period.to, accountId: request.accountId, categoryId: request.categoryId, query: request.query } }
 }
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {

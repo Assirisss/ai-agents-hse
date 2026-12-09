@@ -26,7 +26,7 @@ export const snapshotSchema = z.object({
   garments: z.array(garmentDraftSchema.extend({ id, updatedAt })).max(500),
   outfits: z.array(z.object({ id, name, notes, garmentIds, updatedAt }).strict()).max(250),
   wears: z.array(z.object({ date: dateSchema, outfitId: id, garmentIds }).strict()).max(2000),
-  wishlist: z.array(purchaseDraftSchema.extend({ id, status: z.enum(['planned', 'purchased']) })).max(250),
+  wishlist: z.array(purchaseDraftSchema.extend({ id, originalOffer: z.object({ amount: z.number().nonnegative().max(999999999), currency: z.string().regex(/^[A-Z]{3}$/) }).optional(), status: z.enum(['planned', 'purchased']) })).max(250),
   totals: z.object({ garments: z.number().int().min(0), outfits: z.number().int().min(0), wears: z.number().int().min(0), wishlist: z.number().int().min(0) }).strict(),
 }).strict().superRefine((snapshot, ctx) => {
   for (const key of ['garments', 'outfits', 'wishlist'] as const) {
@@ -58,10 +58,11 @@ export const toolSchemas = {
   wardrobe_statistics: z.object({ days: z.union([z.literal(0), z.literal(7), z.literal(30)]).default(0) }).strict(),
   wardrobe_wishlist: z.object({ query: z.string().max(100).default(''), status: z.enum(['planned', 'purchased', 'all']).default('planned') }).strict(),
   wardrobe_prepare_outfit: z.object({ name, notes: notes.default(''), garmentIds, reason }).strict(),
-  wardrobe_prepare_purchase: purchaseDraftSchema.extend({ reason }),
+  wardrobe_prepare_purchase: purchaseDraftSchema.extend({ reason, imageId: id.optional() }),
   wardrobe_prepare_garment: garmentDraftSchema.extend({ reason }),
   wardrobe_prepare_update: z.object({ garmentId: id, changes: garmentDraftSchema.partial().refine(value => Object.keys(value).length > 0, 'Укажите изменяемые поля'), reason }).strict(),
   wardrobe_prepare_wear: z.object({ outfitId: id, date: dateSchema, reason }).strict(),
+  wardrobe_find_trend_items: z.object({ topic: z.string().trim().min(1).max(160), category: categorySchema.optional(), styleHint: z.string().trim().max(80).optional(), excludeCategories: z.array(categorySchema).max(7).default([]), limit: z.number().int().min(1).max(6).default(3) }).strict(),
   wardrobe_search_trends: z.object({ focus: z.enum(['overview', 'colors', 'shoes', 'accessories']).default('overview'), topic: z.string().trim().min(1).max(160).optional() }).strict(),
   wardrobe_finish: z.object({ text: z.string().trim().min(1).max(4000), sourceIds: z.array(z.string().max(100)).max(8).default([]) }).strict(),
 }

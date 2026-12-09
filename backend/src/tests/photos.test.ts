@@ -105,3 +105,8 @@ void test('missing config, HTTP failures, invalid PNG and unknown jobs fail with
   }
   assert.throws(() => new RunpodBiRefNet('../invalid', 'secret'))
 })
+
+void test('a paused Runpod endpoint gets an actionable message instead of "try later"', async () => {
+  const adapter = new RunpodBiRefNet('test', 'secret', async () => Response.json({ status: 409, code: 'ENDPOINT_PAUSED', detail: 'Endpoint is paused (max_workers=0).' }, { status: 409 }))
+  await assert.rejects(adapter.start(Buffer.from('image'), 'image/jpeg'), (error: Error) => /Max Workers/.test(error.message) && !error.message.includes('secret'))
+})

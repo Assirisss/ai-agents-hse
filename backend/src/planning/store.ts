@@ -17,8 +17,9 @@ type Row = Record<string, string | number | null>
 export class PlanningStore {
   private db: DatabaseSync
   readonly persistent: boolean
-  constructor(path = ':memory:', private box: SecretBox, private clock = () => new Date()) {
+  constructor(path = ':memory:', private box: SecretBox, private clock = () => new Date(), readOnly = false) {
     this.persistent = path !== ':memory:'
+    if (readOnly) { this.db = new DatabaseSync(path, { readOnly: true }); return }
     if (this.persistent) mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     this.db = new DatabaseSync(path)
     if (this.persistent) chmodSync(path, 0o600)

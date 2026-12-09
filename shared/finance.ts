@@ -18,7 +18,7 @@ export type MarketSummary = { id: string; date: string; generatedAt: string; quo
 export type Delivery = { id: string; date: string; status: 'pending' | 'sending' | 'sent' | 'failed' | 'uncertain'; attempts: number; error?: string | null; updatedAt: string }
 export type TelegramBinding = { chatId: string; userId: string; linkedAt: string }
 export type FinanceState = { accounts: Account[]; categories: Category[]; operations: Operation[]; drafts: Draft[]; watchlist: Instrument[]; summaries: MarketSummary[]; telegram: TelegramBinding | null; deliveries: Delivery[]; capabilities: { text: boolean; vision: boolean; telegram: boolean } }
-export type AgentReply = { text: string; draft?: Draft; steps: { tool: string; status: 'ok' | 'error' }[]; evidence?: FinanceEvidence[]; filter?: OperationFilter; method?: 'rules' | 'model' | 'mixed'; analysis?: FinanceAnalysis }
+export type AgentReply = { outcome?: 'limited' | 'error'; text: string; draft?: Draft; steps: { tool: string; status: 'ok' | 'error' }[]; evidence?: FinanceEvidence[]; filter?: OperationFilter; method?: 'rules' | 'model' | 'mixed'; analysis?: FinanceAnalysis }
 export type FinanceSnapshot = Omit<FinanceState, 'capabilities'> & { receipts: Receipt[]; audit: AuditEntry[]; telegramPendingDraftId?: string | null; telegramConversationId?: string | null; conversations: FinanceConversation[]; turns: FinanceTurn[]; payments: Payment[]; paymentDeliveries: Delivery[] }
 export type FinanceDocument = { profileId: string; value: FinanceSnapshot }
 

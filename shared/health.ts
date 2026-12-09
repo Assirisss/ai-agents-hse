@@ -25,7 +25,7 @@ export type HealthAiOperation = 'parse-workout' | 'recognize-food' | 'explain-pr
 export type HealthAiInput =
   | { operation: 'parse-workout'; text: string; date: string }
   | { operation: 'recognize-food'; text: string; photo: string; mode: 'dish' | 'label'; date: string }
-  | { operation: 'explain-progress'; to: string; days: 7 | 30 | 90; exerciseId?: string }
+  | { operation: 'explain-progress'; text?: string; to: string; days: 1 | 7 | 30 | 90; exerciseId?: string }
   | { operation: 'suggest-workout'; text: string; date: string; location: Workout['location']; minutes: number; equipment: string; experience: 'beginner' | 'regular' }
 export type HealthAiWorkout = { name: string; location: Workout['location']; entries: {
   exerciseId: string | null; name: string; kind: Exercise['kind']; bodyweight: boolean;

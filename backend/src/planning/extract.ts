@@ -37,6 +37,7 @@ export class DraftExtractor {
     let question = ''
     let usedModel = 0
     for (const entry of parsed) {
+      signal.throwIfAborted()
       if (!force && !entry.reasons.length) { items.push(entry.item); continue }
       try {
         const result = await this.segment(entry.segment, context, signal)
@@ -45,6 +46,7 @@ export class DraftExtractor {
         if (result.question) question = result.question
         usedModel++
       } catch (error) {
+        signal.throwIfAborted()
         notes.push(`Модель недоступна или ответ не прошёл проверку (${error instanceof Error ? error.message.slice(0, 120) : 'ошибка'}); оставлен результат правил.`)
         items.push(entry.item)
       }

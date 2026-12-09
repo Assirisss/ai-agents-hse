@@ -13,8 +13,8 @@ export function relevance(item: { title: string; snippet: string; url: string; t
   const goals = profile.goals.filter((goal) => concepts(goal).some((term) => text.includes(term)))
   const contextMatch = profile.context.some((fact) => concepts(fact).some((term) => text.includes(term)))
   const excluded = profile.excludedTopics.some((topic) => text.includes(topic.toLocaleLowerCase()))
-  const verdict = memory.verdict(profile.id, item.url)
-  const seenBefore = memory.seen(profile.id, item.url, mode)
+  const verdict = item.url && memory.verdict(profile.id, item.url)
+  const seenBefore = Boolean(item.url) && memory.seen(profile.id, item.url, mode)
   const reasons = [
     ...interests.slice(0, 2).map((interest) => `Интерес: ${interest}`),
     ...(contextMatch ? ['Совпадение с контекстом профиля или разделов'] : []),

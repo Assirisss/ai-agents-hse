@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Agenda, Occurrence } from '../../../../shared/planning'
 import type { SecondBrainGarment, SecondBrainImport, WardrobeWeather, WardrobeWeatherDay } from '../../../../shared/wardrobe-context'
 import type { DayContext } from './looks'
 import { localDate } from './outfitDomain'
 import type { Garment, WardrobeRepository } from './types'
+import { API_ONLINE } from '../../apiRetry'
 
 export function addDays(date: string, days: number) {
   const value = new Date(`${date}T12:00:00`)
@@ -41,9 +42,23 @@ export function useWeekContext(today: string): WeekContext {
   const [weatherError, setWeatherError] = useState('')
   const [calendarError, setCalendarError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [refresh, setRefresh] = useState(0)
+  const failed = !!weatherError || !!calendarError
+  const loadedAt = useRef(0)
+  // Weather and the calendar are asked again: every 30 min, when the tab is shown after 10 min,
+  // when the server is back after an outage and, after a failure, every 20 s.
+  useEffect(() => {
+    const again = () => setRefresh(value => value + 1)
+    const onVisible = () => { if (document.visibilityState === 'visible' && (failed || Date.now() - loadedAt.current > 10 * 60_000)) again() }
+    window.addEventListener(API_ONLINE, again)
+    document.addEventListener('visibilitychange', onVisible)
+    const timer = window.setInterval(again, failed ? 20_000 : 30 * 60_000)
+    return () => { window.removeEventListener(API_ONLINE, again); document.removeEventListener('visibilitychange', onVisible); window.clearInterval(timer) }
+  }, [failed])
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true)
+    loadedAt.current = Date.now()
+    if (!refresh) setLoading(true)
     const weatherRequest = getJson<WardrobeWeather>('/api/wardrobe/weather', controller.signal)
       .then(value => { setWeather(value); setWeatherError('') })
       .catch(cause => { if (!controller.signal.aborted) setWeatherError(cause instanceof Error ? cause.message : 'Прогноз недоступен') })
@@ -52,7 +67,7 @@ export function useWeekContext(today: string): WeekContext {
       .catch(() => { if (!controller.signal.aborted) setCalendarError('Календарь недоступен') })
     void Promise.allSettled([weatherRequest, agendaRequest]).then(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [monday])
+  }, [monday, refresh])
   const days = useMemo(() => Array.from({ length: 7 }, (_, index) => {
     const date = addDays(monday, index)
     const day: WardrobeWeatherDay | undefined = weather?.days.find(item => item.date === date)

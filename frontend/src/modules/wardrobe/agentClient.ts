@@ -9,7 +9,7 @@ export async function readAgentSnapshot(repository: WardrobeRepository): Promise
     garments: garments.slice(0, 500).map(({ id, name, category, color, season, brand, notes, updatedAt }) => ({ id, name, category, color, season, brand, notes, updatedAt })),
     outfits: outfits.slice(0, 250).map(({ id, name, notes, layers, updatedAt }) => ({ id, name, notes, garmentIds: layers.map(layer => layer.garmentId), updatedAt })),
     wears: wears.slice(0, 2000).map(({ date, outfitId, garments }) => ({ date, outfitId, garmentIds: garments.map(item => item.id) })),
-    wishlist: wishlist.slice(0, 250).map(({ id, name, category, priceMinor, currency, priority, url, notes, status }) => ({ id, name, category, priceMinor, currency, priority, url, notes, status })),
+    wishlist: wishlist.slice(0, 250).map(({ id, name, category, priceMinor, currency, priority, url, notes, status, originalOffer }) => ({ id, name, category, priceMinor, currency, priority, url, notes, status, ...(originalOffer ? { originalOffer } : {}) })),
     totals: { garments: garments.length, outfits: outfits.length, wears: wears.length, wishlist: wishlist.length },
   }
 }
@@ -74,11 +74,19 @@ export function conversationHistory(messages: WardrobeChatMessage[]): WardrobeCh
 }
 
 export const traceLabels: Record<string, string> = {
-  wardrobe_search: 'Поиск вещей', wardrobe_outfits: 'Чтение образов', wardrobe_statistics: 'Статистика носки', wardrobe_wishlist: 'Список желаний',
+  wardrobe_find_trend_items: 'Поиск товаров с фото', wardrobe_search: 'Поиск вещей', wardrobe_outfits: 'Чтение образов', wardrobe_statistics: 'Статистика носки', wardrobe_wishlist: 'Список желаний',
   wardrobe_prepare_outfit: 'Подготовка образа', wardrobe_prepare_purchase: 'Подготовка покупки', wardrobe_prepare_garment: 'Добавление вещи',
   wardrobe_prepare_update: 'Изменение вещи', wardrobe_prepare_wear: 'Отметка носки', wardrobe_search_trends: 'Обращение к агенту трендов', wardrobe_finish: 'Ответ готов',
   wardrobe_inspect_photo: 'Распознаёт вещь на фото', wardrobe_save_photo: 'Добавляет вещь в гардероб',
   wardrobe_inspect_image: 'Рассматриваю фотографию', wardrobe_add_from_image: 'Добавляю вещь в гардероб', wardrobe_remove_background: 'Убираю фон', wardrobe_update_garment: 'Обновляю описание вещи', wardrobe_replace_photo: 'Меняю фотографию вещи',
+}
+
+function validStoredAction(action: WardrobeAgentReply['actions'][number]) {
+  if (!action || typeof action.id !== 'string') return false
+  if (action.kind !== 'product') return ['outfit', 'purchase', 'garment', 'update', 'wear'].includes(action.kind)
+  return typeof action.draft?.name === 'string' && typeof action.shop === 'string' &&
+    typeof action.imageId === 'string' && typeof action.source?.url === 'string' &&
+    (!action.offer || (/^[A-Z]{3}$/.test(action.offer.currency) && Number.isFinite(action.offer.amount)))
 }
 
 export function readChat(key: string): WardrobeChatMessage[] {
@@ -87,7 +95,7 @@ export function readChat(key: string): WardrobeChatMessage[] {
     if (!raw || raw.length > 500000) return []
     const data = JSON.parse(raw)
     if (data.version !== 1 || !Array.isArray(data.messages)) return []
-    return data.messages.filter((message: WardrobeChatMessage) => typeof message.id === 'string' && ['user', 'assistant'].includes(message.role) && typeof message.text === 'string' && message.text.length <= 6000 && (!message.reply || (Array.isArray(message.reply.actions) && message.reply.actions.every(action => typeof action.id === 'string' && ['outfit', 'purchase', 'garment', 'update', 'wear'].includes(action.kind)) && Array.isArray(message.reply.sources) && Array.isArray(message.reply.trace) && Array.isArray(message.reply.warnings)))).slice(-40)
+    return data.messages.filter((message: WardrobeChatMessage) => typeof message.id === 'string' && ['user', 'assistant'].includes(message.role) && typeof message.text === 'string' && message.text.length <= 6000 && (!message.reply || (Array.isArray(message.reply.actions) && message.reply.actions.every(validStoredAction) && Array.isArray(message.reply.sources) && Array.isArray(message.reply.trace) && Array.isArray(message.reply.warnings)))).slice(-40)
   } catch { return [] }
 }
 

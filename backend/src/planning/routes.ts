@@ -46,6 +46,7 @@ export function registerPlanningRoutes(app: FastifyInstance, service: PlanningSe
   app.delete(`${base}/tasks/:id`, async (request) => service.deleteTask(profileOf(request), params(request).id))
 
   app.post(`${base}/assistant`, { bodyLimit: 65536 }, async (request) => service.ask(profileOf(request), request.body))
+  app.get(`${base}/drafts/:id`, async request => service.draft(profileOf(request), params(request).id))
   app.post(`${base}/drafts`, async (request) => service.createDraft(profileOf(request), request.body))
   app.post(`${base}/drafts/:id/confirm`, { bodyLimit: 32768 }, async (request) => service.confirmDraft(profileOf(request), params(request).id, request.body ?? {}))
   app.delete(`${base}/drafts/:id`, async (request) => service.cancelDraft(profileOf(request), params(request).id))

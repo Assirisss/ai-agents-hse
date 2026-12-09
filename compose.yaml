@@ -16,6 +16,17 @@ services:
       timeout: 3s
       retries: 10
 
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
+    environment:
+      SEARXNG_BASE_URL: http://localhost:${SEARXNG_PORT:-8888}/
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-local-development-only}
+    volumes:
+      - ./docker/searxng/settings.yml:/etc/searxng/settings.yml:ro
+
   backend: &backend-service
     build:
       context: .
@@ -34,6 +45,7 @@ services:
       PLANNING_KEY_PATH: data/planning.key
       FINANCE_RECEIPT_DIR: data/finance-receipts
       PLANNING_PUBLIC_URL: ${PLANNING_PUBLIC_URL:-http://localhost:5173}
+      TREND_SEARXNG_URL: ${TREND_SEARXNG_URL:-http://searxng:8080}
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:

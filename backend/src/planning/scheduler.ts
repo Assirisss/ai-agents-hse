@@ -10,13 +10,13 @@ const briefWindowMs = 3 * 3600000
 const reminderGraceMs = 15 * 60000
 
 /** Which messages are due right now. Pure calculation over stored data; tested without Telegram. */
-export function dueNotifications(service: PlanningService, profileId: string, now: Date): Notification[] {
+export function dueNotifications(service: PlanningService, profileId: string, now: Date, skipMorning = false): Notification[] {
   const settings = service.store.settings(profileId)
   const timeZone = settings.timeZone
   const today = localDate(now, timeZone)
   const result: Notification[] = []
 
-  if (settings.briefEnabled) {
+  if (settings.briefEnabled && !skipMorning) {
     const at = atLocalTime(today, settings.briefTime, timeZone).getTime()
     // After a long downtime an old morning plan is not useful, so the window is limited.
     if (now.getTime() >= at && now.getTime() - at < briefWindowMs) result.push({ key: `brief:${profileId}:${today}`, text: service.brief(profileId, today).text })
@@ -55,7 +55,7 @@ export function dueNotifications(service: PlanningService, profileId: string, no
 export class PlanningScheduler {
   private timer: NodeJS.Timeout | null = null
   private busy = false
-  constructor(private service: PlanningService, private telegram: TelegramService | undefined, private intervalMs = 30000) {}
+  constructor(private service: PlanningService, private telegram: TelegramService | undefined, private intervalMs = 30000, private skipMorning?: (profile: string) => boolean) {}
 
   start() {
     if (this.timer) return
@@ -74,7 +74,7 @@ export class PlanningScheduler {
         if (!this.telegram?.active) continue
         const chats = this.service.store.chats(profileId)
         if (!chats.length) continue
-        for (const notification of dueNotifications(this.service, profileId, now)) {
+        for (const notification of dueNotifications(this.service, profileId, now, this.skipMorning?.(profileId))) {
           if (this.service.store.wasNotified(notification.key)) continue
           let delivered = 0
           for (const chat of chats) {

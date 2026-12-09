@@ -302,3 +302,22 @@ void test('a cleaned photo is not sent to CV again and an already-added photo ne
     assert.equal(removals, 1)
   } finally { await s.assets.close() }
 })
+
+void test('confirming a product keeps the photo and explains a paused cutout; repeating creates one wishlist item', async () => {
+  const { saveWishlistPhoto } = await import('../../../frontend/src/modules/wardrobe/wishlistDomain.js')
+  const s = await setup()
+  try {
+    const source = { id: 'article', title: 'Loafers', sourceName: 'Magazine', url: 'https://mag.example/loafers', publishedAt: '2026-11-05' }
+    const draft = { name: 'Penny loafers', url: 'https://shop.example/penny', category: 'shoes' as const, priceMinor: 9000, currency: 'EUR' as const, notes: source.url, priority: 'normal' as const }
+    const action = { kind: 'product' as const, id: s.id, imageId: s.id, source, draft, shop: 'shop.example', reason: source.title }
+    const receipt = await saveWishlistPhoto(action, s.assets, s.repository, true, async () => { throw new Error('Runpod приостановлен (Max Workers = 0).') })
+    assert.match(receipt, /добавлено.*Сохранён оригинал.*Runpod приостановлен/)
+    const second = await saveWishlistPhoto(action, s.assets, s.repository, false)
+    assert.match(second, /уже выполнено/)
+    const items = await s.repository.listWishlist()
+    assert.equal(items.length, 1)
+    assert.equal(items[0].priceMinor, 9000)
+    assert.equal(items[0].photo?.processing, 'original')
+    assert.equal((await readAgentSnapshot(s.repository)).wishlist[0].url, draft.url)
+  } finally { await s.assets.close() }
+})

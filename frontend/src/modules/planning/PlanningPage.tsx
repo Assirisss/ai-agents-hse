@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { CalendarAccount, PlanningCapabilities, PlanningSettings } from '../../../../shared/planning'
+import type { CalendarAccount, PlanningCapabilities, PlanningDraft, PlanningSettings } from '../../../../shared/planning'
 import { planningApi } from './api'
 import { errorText, PlanningContext, type EditorTarget, type PlanningContextValue } from './context'
 import { localDate } from './format'
+import DraftPanel from './DraftPanel'
 import QuickAdd from './QuickAdd'
 import TodayView from './TodayView'
 import WeekView from './WeekView'
@@ -29,7 +30,22 @@ function oauthNotice() {
   return status === 'google-connected' ? { tone: 'success', text: 'Google Календарь подключён. Выберите календари для синхронизации ниже.' } : { tone: 'error', text: `Google: ${params.get('message') || 'не удалось подключить'}` }
 }
 
-export default function PlanningPage() {
+function OpenDraft({ id }: { id: string }) {
+  const [draft, setDraft] = useState<PlanningDraft | null>(null)
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    planningApi.draft(id, controller.signal).then(value => {
+      if (!controller.signal.aborted) setDraft(value)
+    }).catch(cause => { if (!controller.signal.aborted) setMessage(errorText(cause)) })
+    return () => controller.abort()
+  }, [id])
+  const finish = (text: string) => { setDraft(null); setMessage(text) }
+  return draft ? <DraftPanel draft={draft} onSaved={finish} onCancelled={() => finish('Черновик отменён.')} />
+    : <p role="status">{message || 'Загрузка черновика…'}</p>
+}
+
+export default function PlanningPage({ draftId }: { draftId?: string }) {
   const [notice] = useState(oauthNotice)
   const [tab, setTab] = useState<Tab>(notice ? 'connections' : 'today')
   const [settings, setSettings] = useState<PlanningSettings | null>(null)
@@ -76,6 +92,7 @@ export default function PlanningPage() {
       {error && !settings ? <p className="pl-notice error" role="alert">{error}. Запустите backend: <code className="pl-code">cd backend && npm run dev</code></p> : null}
       {value ? (
         <PlanningContext.Provider value={value}>
+          {draftId && <OpenDraft key={draftId} id={draftId} />}
           <div className="pl-tabs" role="tablist" aria-label="Разделы">
             {tabs.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)}>{item.label}</button>)}
           </div>

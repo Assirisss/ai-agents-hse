@@ -67,13 +67,16 @@ export function assessEvidence(report: TrendReport, web: WebFinding[], plan: Res
 
 const normalized = (value: string) => value.replace(/\s+/g, ' ').trim().toLocaleLowerCase()
 /** Verifies literal support, not the semantic truth of the model's interpretation. */
+export function verifyQuote(sourceIds: string[], id: string, quote: string, text: string, normalize = (s: string) => s) {
+  if (!sourceIds.includes(id)) throw new Error('Цитата должна ссылаться на источник этой находки')
+  if (!text || !normalize(text).includes(normalize(quote))) throw new Error('Цитата не найдена в прочитанном тексте или RSS-фрагменте. Прочитайте источник или уберите цитату; не выдумывайте её.')
+}
 export function checkQuotes(finding: PersonalizedFinding, articles: Evidence[], web: WebFinding[]) {
   for (const quote of finding.supportingQuotes || []) {
-    if (!finding.evidenceIds.includes(quote.evidenceId)) throw new Error('Цитата должна ссылаться на источник этой находки')
     const page = web.find((item) => item.id === quote.evidenceId)
     const article = articles.find((item) => item.id === quote.evidenceId)
     const text = page?.read && page.text ? page.text : article?.snippet || ''
-    if (!text || !normalized(text).includes(normalized(quote.quote))) throw new Error('Цитата не найдена в прочитанном тексте или RSS-фрагменте. Прочитайте источник или уберите цитату; не выдумывайте её.')
+    verifyQuote(finding.evidenceIds, quote.evidenceId, quote.quote, text, normalized)
   }
 }
 export function findingSupport(finding: PersonalizedFinding, report: TrendReport, web: WebFinding[]): FindingSupport {

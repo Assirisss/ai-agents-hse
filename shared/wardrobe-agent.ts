@@ -15,6 +15,7 @@ export type AgentWear = { date: string; outfitId: string; garmentIds: string[] }
 export type WardrobePurchaseDraft = {
   name: string; category: WardrobeCategory; priceMinor: number | null; currency: 'RUB' | 'USD' | 'EUR'
   priority: 'high' | 'normal' | 'low'; url: string; notes: string
+  originalOffer?: { amount: number; currency: string }
 }
 export type AgentPurchase = WardrobePurchaseDraft & { id: string; status: 'planned' | 'purchased' }
 export type WardrobeSnapshot = {
@@ -23,11 +24,13 @@ export type WardrobeSnapshot = {
 }
 export type WardrobeAction = { id: string; reason: string } & (
   | { kind: 'outfit'; name: string; notes: string; garmentIds: string[] }
-  | { kind: 'purchase'; draft: WardrobePurchaseDraft }
+  | { kind: 'purchase'; draft: WardrobePurchaseDraft; imageId?: string }
+  | { kind: 'product'; draft: WardrobePurchaseDraft; imageId: string; shop: string; source: WardrobeSource; offer?: { amount: number; currency: string } }
   | { kind: 'garment'; draft: WardrobeGarmentDraft }
   | { kind: 'update'; garmentId: string; expectedUpdatedAt: string; draft: WardrobeGarmentDraft; replacePhoto?: boolean }
   | { kind: 'wear'; outfitId: string; outfitName: string; expectedUpdatedAt: string; date: string }
 )
+export type WardrobeProduct = Extract<WardrobeAction, { kind: 'product' }>
 export type WardrobeSource = { id: string; title: string; url: string; publishedAt: string | null; sourceName: string; read?: boolean; excerpt?: string }
 export type WardrobeTrace = { tool: string; status: 'ok' | 'error'; summary: string; durationMs: number }
 export type WardrobeAgentReply = {

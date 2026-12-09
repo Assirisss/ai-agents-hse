@@ -1,9 +1,10 @@
+import type { SectionResearch } from '../research/section-tool.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AssistantReply, CalendarAccount, DraftConfirmation, DraftItem, GoogleConfig, Occurrence, PlanningCapabilities, PlanningDraft, PlanningEvent, PlanningSettings, PlanningSource, PlanningTask, TelegramLink, TelegramStatus } from '../../../shared/planning.js'
 import type { TelegramService } from '../telegram/service.js'
 import { agenda, dayBrief } from './agenda.js'
 import { CalDavClient, yandexCalDavUrl } from './caldav.js'
-import { answerRequest } from './agent.js'
+import { type PlanningRuntime, answerRequest } from './agent.js'
 import { DraftExtractor } from './extract.js'
 import type { ToolModel } from './model.js'
 import { GoogleCalendarClient, GoogleOAuth, type GoogleClientConfig, type GoogleTokens } from './google.js'
@@ -17,6 +18,7 @@ type YandexSecret = { login: string; password: string; calendarUrl?: string }
 export type PlanningOptions = { clock?: () => Date; telegram?: TelegramService; publicUrl?: string; fetcher?: typeof fetch; yandexUrl?: string; agentModel?: ToolModel }
 
 export class PlanningService {
+  research?: SectionResearch
   readonly sync: SyncEngine
   private clock: () => Date
   private fetcher: typeof fetch
@@ -177,13 +179,14 @@ export class PlanningService {
   }
 
   // Drafts: free text → proposal → explicit confirmation
-  async createDraft(profileId: string, input: unknown): Promise<PlanningDraft> {
+  async createDraft(profileId: string, input: unknown, signal?: AbortSignal): Promise<PlanningDraft> {
     const request = draftRequestSchema.parse(input)
     const settings = this.store.settings(profileId)
     if (request.force && !this.extractor.modelInfo) throw new PlanningError('Модель не настроена на сервере: задайте PLANNING_LLM_MODEL в backend/.env и перезапустите backend', 409)
-    const result = await this.extractor.extract(request.text, { now: this.clock(), timeZone: settings.timeZone }, { useAi: request.useAi || request.force, force: request.force })
+    const result = await this.extractor.extract(request.text, { now: this.clock(), timeZone: settings.timeZone }, { useAi: request.useAi || request.force, force: request.force, signal })
     const items: DraftItem[] = result.items.map(({ vague: _vague, compound: _compound, recognized: _recognized, ...item }) => ({ ...item, conflicts: this.conflictsFor(profileId, item) }))
     const draft: PlanningDraft = { id: randomUUID(), text: request.text, items, method: result.method, question: result.question, notes: result.notes, createdAt: this.clock().toISOString() }
+    signal?.throwIfAborted()
     return this.store.saveDraft(profileId, draft)
   }
   conflictsFor(profileId: string, item: Pick<DraftItem, 'kind' | 'start' | 'end' | 'allDay'>): Occurrence[] {
@@ -192,16 +195,16 @@ export class PlanningService {
     const range = bounds({ start: item.start, end: item.end, allDay: false }, timeZone)
     return this.occurrences(profileId, range.start, range.end).filter((value) => !value.allDay).slice(0, 5)
   }
-  /** Store a draft proposed by the agent; it is confirmed by the same endpoint as any other draft. */
-  saveProposal(profileId: string, text: string, items: DraftItem[], notes: string[]) {
-    return this.store.saveDraft(profileId, { id: randomUUID(), text: text.slice(0, 1000), items, method: 'agent', question: null, notes, createdAt: this.clock().toISOString() })
+  /** Store an agent proposal only when the turn is ready to return it. */
+  saveProposal(profileId: string, text: string, items: DraftItem[], notes: string[], id: string = randomUUID()) {
+    return this.store.saveDraft(profileId, { id, text: text.slice(0, 1000), items, method: 'agent', question: null, notes, createdAt: this.clock().toISOString() })
   }
 
   /** Assistant: dispatcher on rules, agent with tools for the rest. At most two model runs at once. */
-  async ask(profileId: string, input: unknown): Promise<AssistantReply> {
+  async ask(profileId: string, input: unknown, runtime: PlanningRuntime = {}): Promise<AssistantReply> {
     if (this.assistantRuns >= 2) throw new PlanningError('Ассистент уже отвечает на два запроса. Повторите через минуту.', 429)
     this.assistantRuns++
-    try { return await answerRequest(this, profileId, input, this.options.agentModel) } finally { this.assistantRuns-- }
+    try { return await answerRequest(this, profileId, input, this.options.agentModel, runtime) } finally { this.assistantRuns-- }
   }
   get agentModel() { return this.options.agentModel ? { provider: this.options.agentModel.provider, model: this.options.agentModel.model } : null }
 

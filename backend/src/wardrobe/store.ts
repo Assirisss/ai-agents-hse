@@ -1,6 +1,8 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import type { WardrobeProduct } from '../../../shared/wardrobe-agent.js'
+import type { ProductImage } from '../research/products.js'
 import sharp from 'sharp'
 import { z } from 'zod'
 import type { WardrobePhotoType, WardrobePhotoUpload, WardrobeStoredPhoto } from '../../../shared/wardrobe-data.js'
@@ -49,6 +51,7 @@ export const wishlistSchema = z.object({
   id, name: z.string().trim().min(1).max(100), category, priceMinor: price.nullable(),
   currency: z.enum(['RUB', 'USD', 'EUR']), priority: z.enum(['high', 'normal', 'low']),
   url, notes: z.string().trim().max(1000),
+  originalOffer: z.object({ amount: z.number().nonnegative().max(999999999), currency: z.string().regex(/^[A-Z]{3}$/) }).optional(),
   status: z.enum(['planned', 'purchased']).default('planned'), garmentId: id.optional(),
   createdAt: isoTime, updatedAt: isoTime,
 })
@@ -67,7 +70,8 @@ export const photoUploadSchema = z.object({ processing, display: base64, display
 
 export const actionSchema = z.discriminatedUnion('kind', [
   z.object({ id, kind: z.literal('outfit'), outfit: outfitSchema }),
-  z.object({ id, kind: z.literal('purchase'), item: wishlistSchema }),
+  z.object({ id, kind: z.literal('product'), item: wishlistSchema, photo: photoUploadSchema }),
+  z.object({ id, kind: z.literal('purchase'), item: wishlistSchema, photo: photoUploadSchema.optional() }),
   z.object({ id, kind: z.literal('garment'), garment: garmentSchema, photo: photoUploadSchema }),
   z.object({ id, kind: z.literal('update'), garment: garmentSchema, expectedUpdatedAt: isoTime, photo: photoUploadSchema.optional() }),
   z.object({ id, kind: z.literal('wear'), outfitId: id, date: day, expectedUpdatedAt: isoTime }),
@@ -134,6 +138,9 @@ export class WardrobeStore {
       CREATE TABLE IF NOT EXISTS wear_events (id TEXT PRIMARY KEY, date TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS wear_events_by_date ON wear_events(date);
       CREATE TABLE IF NOT EXISTS wishlist (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS wishlist_photos (item_id TEXT PRIMARY KEY REFERENCES wishlist(id) ON DELETE CASCADE,
+        processing TEXT NOT NULL, display BLOB NOT NULL, display_type TEXT NOT NULL, original BLOB NOT NULL, original_type TEXT NOT NULL, version TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS stylist_products (id TEXT PRIMARY KEY, data TEXT NOT NULL, bytes BLOB NOT NULL, type TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS plans (date TEXT PRIMARY KEY, outfit_id TEXT NOT NULL REFERENCES outfits(id) ON DELETE CASCADE, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS agent_actions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, applied_at TEXT NOT NULL);`)
   }
@@ -149,11 +156,28 @@ export class WardrobeStore {
   private now() { return this.clock().toISOString() }
 
   /* Garments */
-  photoOf(garmentId: string): WardrobeStoredPhoto | null {
-    const row = this.db.prepare('SELECT processing, version FROM garment_photos WHERE garment_id=?').get(garmentId) as { processing: WardrobeStoredPhoto['processing']; version: string } | undefined
+  photoOf(garmentId: string, collection: 'garments' | 'wishlist' = 'garments'): WardrobeStoredPhoto | null {
+    const row = this.db.prepare(`SELECT processing, version FROM ${collection === 'garments' ? 'garment_photos WHERE garment_id' : 'wishlist_photos WHERE item_id'}=?`).get(garmentId) as { processing: WardrobeStoredPhoto['processing']; version: string } | undefined
     if (!row) return null
-    const base = `/api/wardrobe/data/garments/${encodeURIComponent(garmentId)}/photo`
+    const base = `/api/wardrobe/data/${collection}/${encodeURIComponent(garmentId)}/photo`
     return { processing: row.processing, displayUrl: `${base}/display?v=${row.version}`, originalUrl: `${base}/original?v=${row.version}` }
+  }
+  private writePhoto(collection: 'garments' | 'wishlist', itemId: string, photo: Photo) {
+    const [table, key] = collection === 'garments' ? ['garment_photos', 'garment_id'] : ['wishlist_photos', 'item_id']
+    this.db.prepare(`INSERT INTO ${table}(${key}, processing, display, display_type, original, original_type, version) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(${key}) DO UPDATE SET processing=excluded.processing, display=excluded.display, display_type=excluded.display_type,
+          original=excluded.original, original_type=excluded.original_type, version=excluded.version`)
+        .run(itemId, photo.processing, photo.display, photo.displayType, photo.original, photo.originalType, Date.now().toString(36) + Math.random().toString(36).slice(2, 6))
+  }
+  saveProduct(card: WardrobeProduct, image: ProductImage) {
+    this.transaction(() => {
+      this.db.prepare('INSERT INTO stylist_products(id,data,bytes,type) VALUES(?,?,?,?)').run(card.imageId, JSON.stringify(card), image.bytes, image.type)
+      this.db.exec('DELETE FROM stylist_products WHERE rowid IN (SELECT rowid FROM stylist_products ORDER BY rowid DESC LIMIT -1 OFFSET 96)')
+    })
+  }
+  product(id: string) { return this.one<WardrobeProduct>('SELECT data FROM stylist_products WHERE id=?', id) }
+  productImage(id: string) {
+    return this.db.prepare('SELECT bytes,type FROM stylist_products WHERE id=?').get(id) as { bytes: Uint8Array; type: WardrobePhotoType } | undefined
   }
   garments() {
     return this.all<StoredGarment>('SELECT data FROM garments ORDER BY created_at DESC, id').map(garment => ({ ...garment, photo: this.photoOf(garment.id) }))
@@ -164,10 +188,7 @@ export class WardrobeStore {
       ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at`)
       .run(garment.id, JSON.stringify(garment), garment.createdAt, garment.updatedAt, garment.source?.kind ?? null, garment.source?.id ?? null)
     if (photo) {
-      this.db.prepare(`INSERT INTO garment_photos(garment_id, processing, display, display_type, original, original_type, version) VALUES(?,?,?,?,?,?,?)
-        ON CONFLICT(garment_id) DO UPDATE SET processing=excluded.processing, display=excluded.display, display_type=excluded.display_type,
-          original=excluded.original, original_type=excluded.original_type, version=excluded.version`)
-        .run(garment.id, photo.processing, photo.display, photo.displayType, photo.original, photo.originalType, Date.now().toString(36) + Math.random().toString(36).slice(2, 6))
+      this.writePhoto('garments', garment.id, photo)
     } else if (!this.db.prepare('SELECT 1 FROM garment_photos WHERE garment_id=?').get(garment.id)) {
       throw new WardrobeDataError('Для гардероба нужна фотография вещи.')
     }
@@ -185,9 +206,9 @@ export class WardrobeStore {
   }
   hasSource(kind: string, sourceId: number) { return !!this.db.prepare('SELECT 1 FROM garments WHERE source_kind=? AND source_id=?').get(kind, sourceId) }
   removeGarment(garmentId: string) { this.db.prepare('DELETE FROM garments WHERE id=?').run(garmentId) }
-  photoFile(garmentId: string, variant: 'display' | 'original') {
+  photoFile(garmentId: string, variant: 'display' | 'original', collection: 'garments' | 'wishlist' = 'garments') {
     const column = variant === 'display' ? 'display' : 'original'
-    const row = this.db.prepare(`SELECT ${column} AS bytes, ${column}_type AS type FROM garment_photos WHERE garment_id=?`).get(garmentId) as { bytes: Uint8Array; type: WardrobePhotoType } | undefined
+    const row = this.db.prepare(`SELECT ${column} AS bytes, ${column}_type AS type FROM ${collection === 'garments' ? 'garment_photos WHERE garment_id' : 'wishlist_photos WHERE item_id'}=?`).get(garmentId) as { bytes: Uint8Array; type: WardrobePhotoType } | undefined
     return row ? { bytes: Buffer.from(row.bytes), type: row.type } : null
   }
 
@@ -238,13 +259,19 @@ export class WardrobeStore {
   }
 
   /* Wishlist */
-  wishlist() { return this.all<StoredWishlistItem>('SELECT data FROM wishlist ORDER BY created_at DESC, id') }
-  saveWishlistItem(item: StoredWishlistItem): StoredWishlistItem {
+  wishlist() { return this.all<StoredWishlistItem>('SELECT data FROM wishlist ORDER BY created_at DESC, id').map(item => this.withWishlistPhoto(item)) }
+  private withWishlistPhoto(item: StoredWishlistItem): StoredWishlistItem & { photo?: WardrobeStoredPhoto } {
+    const photo = this.photoOf(item.id, 'wishlist')
+    return photo ? { ...item, photo } : item
+  }
+  saveWishlistItem(item: StoredWishlistItem, photo?: Photo, importIfAbsent = false) {
     return this.transaction(() => {
       const previous = this.one<StoredWishlistItem>('SELECT data FROM wishlist WHERE id=?', item.id)
-      const saved: StoredWishlistItem = { ...item, status: previous?.status ?? 'planned', garmentId: previous?.garmentId }
+      if (importIfAbsent && previous) return this.withWishlistPhoto(previous)
+      const saved: StoredWishlistItem = importIfAbsent ? item : { ...item, status: previous?.status ?? 'planned', garmentId: previous?.garmentId }
       this.db.prepare('INSERT INTO wishlist(id, data, created_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(saved.id, JSON.stringify(saved), saved.createdAt)
-      return saved
+      if (photo) this.writePhoto('wishlist', saved.id, photo)
+      return this.withWishlistPhoto(saved)
     })
   }
   removeWishlistItem(itemId: string) { this.db.prepare('DELETE FROM wishlist WHERE id=?').run(itemId) }
@@ -255,13 +282,13 @@ export class WardrobeStore {
       if (item.status === 'purchased') {
         const linked = item.garmentId ? this.garment(item.garmentId) : undefined
         if (!linked) throw new WardrobeDataError('Покупка уже добавлялась в гардероб, но вещь была удалена.', 409)
-        return { item, garment: { ...linked, photo: this.photoOf(linked.id) } }
+        return { item: this.withWishlistPhoto(item), garment: { ...linked, photo: this.photoOf(linked.id) } }
       }
       if (this.garment(garment.id)) throw new WardrobeDataError('Вещь с таким идентификатором уже существует.', 409)
       this.writeGarment(garment, photo)
       const purchased: StoredWishlistItem = { ...item, status: 'purchased', garmentId: garment.id, updatedAt: this.now() }
       this.db.prepare('UPDATE wishlist SET data=? WHERE id=?').run(JSON.stringify(purchased), itemId)
-      return { item: purchased, garment: { ...garment, photo: this.photoOf(garment.id) } }
+      return { item: this.withWishlistPhoto(purchased), garment: { ...garment, photo: this.photoOf(garment.id) } }
     })
   }
 
@@ -273,9 +300,11 @@ export class WardrobeStore {
       if (action.kind === 'outfit') {
         this.writeOutfit(action.outfit, true)
         message = `Образ «${action.outfit.name}» сохранён.`
-      } else if (action.kind === 'purchase') {
+      } else if (action.kind === 'purchase' || action.kind === 'product') {
         const item = { ...action.item, status: 'planned' as const, garmentId: undefined }
         this.db.prepare('INSERT INTO wishlist(id, data, created_at) VALUES(?,?,?)').run(item.id, JSON.stringify(item), item.createdAt)
+        if (action.kind === 'product' && !photo) throw new WardrobeDataError('Для карточки товара нужна фотография.')
+        if (photo) this.writePhoto('wishlist', item.id, photo)
         message = `«${item.name}» добавлено в желания.`
       } else if (action.kind === 'garment') {
         if (this.garment(action.garment.id)) throw new WardrobeDataError('Вещь с таким идентификатором уже существует.', 409)

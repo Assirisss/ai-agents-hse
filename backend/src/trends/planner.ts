@@ -14,16 +14,24 @@ export type AgentMessage = {
 export type PlannerResult = { content: string; calls: ToolCall[]; model?: string; usage?: { promptTokens: number; completionTokens: number; costUsd: number | null } }
 export interface ResearchPlanner {
   readonly provider?: string
+  readonly submissions?: number
   forRun?(): ResearchPlanner
+  localSession?(): ResearchPlanner | undefined
   next(messages: AgentMessage[], tools: ToolDefinition[], signal: AbortSignal, onStatus?: (status: 'queued' | 'running') => void): Promise<PlannerResult>
+}
+
+export function isLocalOllama(base: string) {
+  const url = new URL(base)
+  return ['http:', 'https:'].includes(url.protocol) && ['localhost', '127.0.0.1', '[::1]', 'host.docker.internal', 'ollama'].includes(url.hostname)
 }
 
 export class OllamaPlanner implements ResearchPlanner {
   readonly provider = 'ollama'
-  constructor(private model: string, private baseUrl = 'http://127.0.0.1:11434', private fetcher: typeof fetch = fetch) {}
+  constructor(private model: string, private baseUrl = 'http://127.0.0.1:11434', private fetcher: typeof fetch = fetch, private redirect?: RequestRedirect) {}
+  localSession() { return isLocalOllama(this.baseUrl) ? new OllamaPlanner(this.model, this.baseUrl, this.fetcher, 'error') : undefined }
   async next(messages: AgentMessage[], tools: ToolDefinition[], signal: AbortSignal) {
     const response = await this.fetcher(new URL('/api/chat', this.baseUrl), {
-      method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]), headers: { 'Content-Type': 'application/json' },
+      method: 'POST', redirect: this.redirect, signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]), headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: this.model, stream: false, messages, tools: tools.map((tool) => ({ type: 'function', function: tool })), options: { temperature: 0, num_predict: 1400 } }),
     })
     if (!response.ok) { await response.body?.cancel(); throw new Error(`Планировщик ответил HTTP ${response.status}`) }
@@ -33,9 +41,13 @@ export class OllamaPlanner implements ResearchPlanner {
   }
 }
 
+/** Models that OpenRouter cannot route with temperature or forced tool_choice; learned at runtime. */
+const compatModels = new Set<string>()
+
 /** OpenRouter chat completions; tools execute on our server, never through paid search plugins. */
 export class OpenRouterPlanner implements ResearchPlanner {
   readonly provider = 'openrouter'
+  submissions = 0
   private selectedFreeModel?: string
   private pinFreeModel = false
   constructor(private apiKey: string, private model = 'openrouter/free', private fetcher: typeof fetch = fetch) {}
@@ -48,11 +60,25 @@ export class OpenRouterPlanner implements ResearchPlanner {
     const transport = messages.map((message) => message.role === 'tool'
       ? { role: 'tool', tool_call_id: message.tool_call_id, content: message.content }
       : { role: message.role, content: message.content, ...(message.tool_calls?.length ? { tool_calls: message.tool_calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.function.name, arguments: typeof call.function.arguments === 'string' ? call.function.arguments : JSON.stringify(call.function.arguments) } })) } : {}) })
-    const response = await this.fetcher('https://openrouter.ai/api/v1/chat/completions', {
+    const model = this.selectedFreeModel || this.model
+    const send = (compat: boolean) => {
+      this.submissions++
+      return this.fetcher('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}`, 'X-OpenRouter-Title': 'AI Agents HSE - Trend research' },
-      body: JSON.stringify({ model: this.selectedFreeModel || this.model, messages: transport, tools: tools.map((tool) => ({ type: 'function', function: tool })), tool_choice: tools.length === 1 && ['finish_research', 'finish_chat'].includes(tools[0].name) ? { type: 'function', function: { name: tools[0].name } } : 'auto', temperature: 0, max_tokens: 1800, provider: { require_parameters: true } }),
+      // Some models (e.g. Claude Haiku 5.5) reject temperature and forced tool_choice; compat mode drops both.
+      body: JSON.stringify({ model, messages: transport, tools: tools.map((tool) => ({ type: 'function', function: tool })), ...(compat ? {} : { temperature: 0,
+        tool_choice: tools.length === 1 && ['finish_research', 'finish_chat'].includes(tools[0].name)
+          ? { type: 'function', function: { name: tools[0].name } } : 'auto' }), max_tokens: tools.some((tool) => tool.name.startsWith('finish_')) ? 4000 : 1800, provider: { require_parameters: true } }),
     })
+    }
+    const compat = compatModels.has(model)
+    let response = await send(compat)
+    if (response.status === 404 && !compat) {
+      const text = await readLimitedText(response, 16000).catch(() => '')
+      if (text.includes('Filter by Parameters')) { compatModels.add(model); response = await send(true) }
+      else response = new Response(null, { status: 404 })
+    }
     if (!response.ok) {
       await response.body?.cancel()
       if (response.status === 401) throw new ModelError('credentials', 'OpenRouter отклонил API-ключ (HTTP 401). Проверьте OPENROUTER_API_KEY на сервере.')

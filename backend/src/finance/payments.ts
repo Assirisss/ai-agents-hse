@@ -41,8 +41,8 @@ export class PaymentService {
   ) { this.now = options.now ?? (() => new Date()) }
 
   async list(profileId: string): Promise<Payment[]> {
-    const data = await this.store.read(profileSchema.parse(profileId))
-    return data.payments.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.time.localeCompare(b.time) || a.createdAt.localeCompare(b.createdAt))
+    const payments = await this.store.readPayments(profileSchema.parse(profileId))
+    return payments.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.time.localeCompare(b.time) || a.createdAt.localeCompare(b.createdAt))
   }
 
   async create(profileId: string, raw: unknown): Promise<Payment> {
