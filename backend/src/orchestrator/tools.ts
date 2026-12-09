@@ -4,6 +4,7 @@ import type { Briefing, OrchestratorAskRequest, OrchestratorDomain, ModelUsage, 
 import type { FinanceChatService } from '../finance/chat.js'
 import { FinanceError } from '../finance/schema.js'
 import type { WardrobeAgentService } from '../wardrobe/agent.js'
+import type { WardrobeProduct } from '../../../shared/wardrobe-agent.js'
 import { requestFields, questionSchema } from '../research/schema.js'
 import { messageSchema, OrchestratorError } from './schema.js'
 import { emptyUsage } from '../llm/usage.js'
@@ -53,7 +54,16 @@ export interface AgentServices extends SignalServices {
 }
 export type ToolContext = { original: string; conversationId?: string; profile: string; date: string; signal: AbortSignal; history: OrchestratorAskRequest['history'];
   briefing: () => Promise<Briefing>; store: OrchestratorStore; services: AgentServices }
-export type ToolResult = { outcome?: 'ok' | 'limited' | 'error'; reason?: string; usage?: ModelUsage; stylistRequest?: string; text: string; draft?: PendingDraft; data?: unknown; privateResearch?: boolean }
+/** The user explicitly asks for something outside the closet: web trends, shopping, product photos. */
+export const wantsTrends = (text: string) =>
+  /тренд|модн|в интернете|из интернета|в сети|магазин|купить|куплю|покупк|товар|ссылк|фото|картинк|wildberries|ozon|lamoda|маркетплейс/iu.test(text)
+
+function price(item: WardrobeProduct) {
+  if (item.draft.priceMinor !== null) return new Intl.NumberFormat('ru-RU', { style: 'currency', currency: item.draft.currency, maximumFractionDigits: 0 }).format(item.draft.priceMinor / 100)
+  return item.offer ? item.offer.amount + ' ' + item.offer.currency : ''
+}
+
+export type ToolResult = { outcome?: 'ok' | 'limited' | 'error'; reason?: string; usage?: ModelUsage; stylistRequest?: string; stylistProducts?: WardrobeProduct[]; text: string; draft?: PendingDraft; data?: unknown; privateResearch?: boolean }
 function required<T>(service: T | undefined, domain: OrchestratorDomain): T {
   if (!service) throw new OrchestratorError('Раздел «' + titles[domain] + '» не подключён.', 503)
   return service
@@ -144,16 +154,23 @@ export async function executeTool(name: Exclude<ToolName, 'finish'>, raw: unknow
       signal.throwIfAborted()
       const facts = day.sections.flatMap(section => section.facts)
       const next = facts.find(f => f.id === 'planning.next')?.value
-      const result = await stylist.chat({ message, history: history ?? [], today: date, allowTrends: false, trendTopic: 'Мода',
+      // Web trends and product search are slow and paid: only when the user asks for the internet, trends, shopping or photos.
+      const allowTrends = wantsTrends(context.original) || wantsTrends(message)
+      const result = await stylist.chat({ message, history: history ?? [], today: date, allowTrends, trendTopic: 'мода и одежда',
         snapshot: wardrobeSnapshot(catalog), dayContext: { weather: facts.find(f => f.id === 'wardrobe.weather')?.value.slice(0, 400),
           events: next ? [{ time: next.slice(0, 5), title: next.slice(8, 168) }] : [] } }, signal)
       const outcome = result.status === 'unavailable' || (result.status === 'limited' && !result.actions.length) ? 'error'
         : result.status === 'limited' ? 'limited' : 'ok'
       const usage = result.metrics && { modelCalls: result.metrics.modelCalls, promptTokens: result.metrics.promptTokens || (result.metrics.modelCalls ? null : 0),
         completionTokens: result.metrics.completionTokens || (result.metrics.modelCalls ? null : 0), costUsd: result.metrics.costUsd }
-      return { outcome, usage, stylistRequest: result.actions.length ? context.original : undefined,
-        text: [result.text, ...result.actions.map(action => action.kind === 'outfit' ? action.name + ' · ' + action.reason : action.reason),
-          ...(result.actions.length ? ['В гардеробе стилист получит запрос и подготовит карточку заново.'] : [])].join('\n') }
+      const products = result.actions.filter((action): action is WardrobeProduct => action.kind === 'product')
+      const others = result.actions.filter(action => action.kind !== 'product')
+      return { outcome, usage, stylistRequest: result.actions.length ? context.original : undefined, stylistProducts: products.length ? products : undefined,
+        text: [result.text,
+          ...products.map(item => [item.draft.name, item.shop, price(item)].filter(Boolean).join(' · ') + ' — ' + item.reason),
+          ...others.map(action => action.kind === 'outfit' ? action.name + ' · ' + action.reason : action.reason),
+          ...(products.length ? ['Карточки товаров с фото показаны под ответом; в список желаний их добавляют в гардеробе.'] : []),
+          ...(others.length ? ['В гардеробе стилист получит запрос и подготовит карточку заново.'] : [])].join('\n') }
     }
     case 'research': {
       const args = schemas[name].parse(raw)

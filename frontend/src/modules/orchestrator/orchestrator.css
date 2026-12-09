@@ -210,6 +210,16 @@
 .or-dialog footer { justify-content: flex-end; }
 .or-dialog > .or-error { margin-bottom: 12px; }
 
+.or-products { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
+.or-product { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 12px; padding: 10px; border: 1px solid var(--or-line); border-radius: 14px; background: var(--or-surface); }
+.or-product img { width: 88px; height: 110px; object-fit: cover; border-radius: 10px; background: #ffffff0a; }
+.or-product div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.or-product strong { font-weight: 500; line-height: 1.3; }
+.or-product span { color: var(--label-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.or-product p { margin: 0; color: var(--label-2); font-size: 13px; line-height: 1.45; }
+.or-product a { color: var(--or-brass); font-size: 13px; text-decoration: none; margin-top: auto; }
+.or-product a:hover { text-decoration: underline; }
+
 @media (max-width: 760px) {
   .or-header { align-items: flex-start; flex-wrap: wrap; gap: 14px; padding-bottom: 18px; }
   .or-header h1 { font-size: 32px; }

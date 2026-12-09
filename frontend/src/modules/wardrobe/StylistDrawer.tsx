@@ -3,7 +3,7 @@ import { addDays } from './data'
 import type { FormEvent } from 'react'
 import Markdown from 'react-markdown'
 import { wardrobeDisplayText } from '../../../../shared/wardrobe-display.mjs'
-import type { WardrobeAction, WardrobeAgentCapabilities, WardrobeAgentProgress, WardrobeChatMessage, WardrobeChatRequest } from '../../../../shared/wardrobe-agent'
+import type { WardrobeAction, WardrobeAgentReply, WardrobeProduct, WardrobeAgentCapabilities, WardrobeAgentProgress, WardrobeChatMessage, WardrobeChatRequest } from '../../../../shared/wardrobe-agent'
 import { askStylist, conversationHistory, getStylistCapabilities, persistChat, readAgentSnapshot, readChat, traceLabels } from './agentClient'
 import { createChatAssets, type ChatAssets } from './chatAssets'
 import type { PendingChatPhoto } from './chatPhotos'
@@ -19,7 +19,10 @@ import { BlobImage, Board, Icon, isSafeLink } from './ui'
 
 import { wishlistPrice, saveWishlistPhoto } from './wishlistDomain'
 
-export default function StylistDrawer({ open, prompt, onClose }: { open: boolean; prompt: { text: string; nonce: number } | null; onClose: () => void }) {
+/** A request handed over from another section; `products` are cards already found there, shown again without a new search. */
+export type StylistPrompt = { text: string; nonce: number; products?: WardrobeProduct[] }
+
+export default function StylistDrawer({ open, prompt, onClose }: { open: boolean; prompt: StylistPrompt | null; onClose: () => void }) {
   const s = useWardrobe()
   const storageKey = `${s.repository.namespace}:stylist-chat-v1`
   const [messages, setMessages] = useState<WardrobeChatMessage[]>(() => readChat(storageKey))
@@ -48,7 +51,13 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
   useEffect(() => { const area = transcript.current; if (area) area.scrollTop = area.scrollHeight }, [messages.length, busy, progress.length])
   useEffect(() => { if (open) setTimeout(() => field.current?.focus(), 350) }, [open])
   useEffect(() => {
-    if (!prompt || prompt.nonce === sentPrompt.current || !capabilities?.configured || busy) return
+    if (!prompt || prompt.nonce === sentPrompt.current || busy) return
+    if (prompt.products?.length) {
+      sentPrompt.current = prompt.nonce
+      void receive(prompt.text, prompt.products)
+      return
+    }
+    if (!capabilities?.configured) return
     sentPrompt.current = prompt.nonce
     void send(prompt.text)
   })
@@ -71,6 +80,15 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
       catch (cause) { setError(cause instanceof Error ? cause.message : 'Не удалось прочитать фото') }
     }
     setPhotos(current => [...current, ...fresh].slice(0, 3))
+  }
+
+  /** Shows cards the general assistant already found, without a new search: the user adds them to the wishlist here. */
+  async function receive(text: string, products: WardrobeProduct[]) {
+    const createdAt = new Date().toISOString()
+    const reply: WardrobeAgentReply = { text: 'Карточки, которые я нашёл по просьбе общего ассистента. Добавьте нужные в список желаний.', status: 'completed', provider: null,
+      actions: products, sources: [], trace: [], warnings: [] }
+    setMessages(current => [...current, { id: crypto.randomUUID(), role: 'user' as const, text, createdAt },
+      { id: crypto.randomUUID(), role: 'assistant' as const, text: reply.text, reply, createdAt }].slice(-40))
   }
 
   async function send(raw: string) {

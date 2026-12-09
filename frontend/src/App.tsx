@@ -5,6 +5,7 @@ import PlanningPage from './modules/planning/PlanningPage'
 import FinancePage from './modules/finance/FinancePage'
 import HealthPage from './modules/health/HealthPage'
 import WardrobePage from './modules/wardrobe/WardrobePage'
+import type { StylistPrompt } from './modules/wardrobe/StylistDrawer'
 import ResearchPage from './modules/research/ResearchPage'
 import { initialSection, rememberSection, type SectionDestination } from './sectionRoute'
 import './App.css'
@@ -26,7 +27,7 @@ function landingSection() {
 function readRoute() {
   const section = initialSection(sectionIds, landingSection(), { trends: 'research' })
   const draftId = ['planning', 'finance'].includes(section) ? new URLSearchParams(location.search).get('draftId') ?? undefined : undefined
-  return { section, draftId, stylist: undefined as { text: string; nonce: number } | undefined }
+  return { section, draftId, stylist: undefined as StylistPrompt | undefined }
 }
 
 export default function App() {
@@ -41,7 +42,7 @@ export default function App() {
   function selectSection(id: SectionId, destination?: SectionDestination) {
     const section = id === 'trends' ? 'research' : id
     rememberSection(section, landingSection(), [...sectionIds, 'trends'], destination?.draftId, !!destination)
-    setRoute({ section, draftId: destination?.draftId, stylist: destination?.stylistText ? { text: destination.stylistText, nonce: Date.now() } : undefined })
+    setRoute({ section, draftId: destination?.draftId, stylist: destination?.stylistText ? { text: destination.stylistText, nonce: Date.now(), products: destination.stylistProducts } : undefined })
   }
 
   function openFromAssistant(destination: SectionDestination) {

@@ -333,6 +333,23 @@ test('headless stylist receives a valid bounded snapshot, timezone date and no b
   const failed = await limited.ask('default', { message: 'Что надеть?' })
   assert.equal(failed.steps[0].status, 'error')
   assert.match(failed.steps[0].summary, /Не удалось завершить ответ стилиста/)
+  // Web trends are slow and paid: on only when the user asks for the internet, shopping or photos; found product cards reach the reply.
+  const trendFlags: boolean[] = []
+  const product = { id: 'p1', kind: 'product' as const, reason: 'Тёплый и в тренде', imageId: 'product-00000000-0000-4000-8000-000000000001', shop: 'Магазин',
+    source: { id: 's1', title: 'Пальто', url: 'https://shop.example/coat', publishedAt: null, sourceName: 'shop.example' },
+    draft: { name: 'Пальто из шерсти', category: 'outerwear' as const, priceMinor: 1_299_000, currency: 'RUB' as const, priority: 'normal' as const, url: 'https://shop.example/coat', notes: '' } }
+  const shopping = service(t, { wardrobeStore: catalog, stylist: { chat: async request => {
+    trendFlags.push(request.allowTrends)
+    return { text: 'Нашёл вариант.', provider: null, status: 'completed', actions: request.allowTrends ? [product] : [], sources: [], trace: [], warnings: [] }
+  } } })
+  const plain = await shopping.ask('default', { message: 'Что надеть?' })
+  assert.equal(plain.stylistProducts, undefined)
+  const found = await shopping.ask('default', { message: 'Подбери фото мужского пальто из интернета, что сейчас модно' })
+  assert.deepEqual(trendFlags, [false, true])
+  assert.equal(found.steps[0].tool, 'ask_wardrobe')
+  assert.deepEqual(found.stylistProducts?.map(item => item.imageId), [product.imageId])
+  assert.match(found.answer, /Пальто из шерсти · Магазин · 12\s?990\s?₽/u)
+  assert.equal(found.drafts.length, 0)
   const day = await app.briefing('default')
   assert.equal(day.sections.find(s => s.domain === 'wardrobe')?.facts[0].value, 'Зимний')
   assert.match(day.text, /^Гардероб: Запланирован образ «Зимний»\.$/m)

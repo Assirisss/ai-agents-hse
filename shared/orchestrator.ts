@@ -9,6 +9,8 @@
  *   never confirms a draft, it points the user to the section that owns it.
  */
 
+import type { WardrobeProduct } from './wardrobe-agent.js'
+
 export type OrchestratorDomain = 'planning' | 'finance' | 'health' | 'wardrobe' | 'research'
 
 /** One computed fact for the briefing card of a section. `value` is already formatted for display. */
@@ -136,6 +138,8 @@ export type OrchestratorReply = {
   answer: string
   modelSafeAnswer: string
   stylistRequest?: string
+  /** Product cards (photo, price, shop) the stylist found online for this turn; added to the wishlist only in the wardrobe. */
+  stylistProducts?: WardrobeProduct[]
   trace: TurnTrace
   /** rules — answered by the deterministic router; agent — model chose delegations; fallback — model failed, rules answered. */
   route: 'rules' | 'agent' | 'fallback'

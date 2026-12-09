@@ -11,7 +11,8 @@ import { combinationKey } from './outfitDomain'
 import { moveBrowserWardrobeToServer, serverWardrobeRepository } from './serverRepository'
 import { WardrobeContext } from './store'
 import type { AddRequest, EditorRequest, WardrobeStore } from './store'
-import StylistDrawer from './StylistDrawer'
+import StylistDrawer, { type StylistPrompt } from './StylistDrawer'
+import type { WardrobeProduct } from '../../../../shared/wardrobe-agent'
 import TodayView from './TodayView'
 import type { Garment, Outfit, WardrobePlan, WardrobeRepository, WearEvent, WishlistItem } from './types'
 import { Icon, Toasts, plural, useToasts } from './ui'
@@ -22,7 +23,7 @@ type View = 'today' | 'closet' | 'looks'
 type Segment = 'items' | 'wish' | 'stats'
 const TABS: [View, string][] = [['today', 'Сегодня'], ['closet', 'Вещи'], ['looks', 'Образы']]
 
-export default function WardrobePage({ repository = serverWardrobeRepository, stylistRequest }: { repository?: WardrobeRepository; stylistRequest?: { text: string; nonce: number } } = {}) {
+export default function WardrobePage({ repository = serverWardrobeRepository, stylistRequest }: { repository?: WardrobeRepository; stylistRequest?: StylistPrompt } = {}) {
   const today = useLocalDate()
   const week = useWeekContext(today)
   const { toasts, push, dismiss } = useToasts()
@@ -48,7 +49,7 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
   const [editor, setEditor] = useState<EditorRequest | null>(null)
   const [add, setAdd] = useState<AddRequest | null>(null)
   const [stylistOpen, setStylistOpen] = useState(false)
-  const [prompt, setPrompt] = useState<{ text: string; nonce: number } | null>(null)
+  const [prompt, setPrompt] = useState<StylistPrompt | null>(null)
   const [newIds, setNewIds] = useState<Set<string>>(() => new Set())
   const [secondBrain, setSecondBrain] = useState({ configured: false, available: 0 })
 
@@ -104,16 +105,16 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
     return () => window.removeEventListener('keydown', onKey)
   }, [editor, add, closeAll])
 
-  const openStylist = useCallback((text?: string) => {
+  const openStylist = useCallback((text?: string, products?: WardrobeProduct[]) => {
     setItemId(null)
     setStylistOpen(true)
-    if (text) setPrompt({ text, nonce: Date.now() })
+    if (text) setPrompt({ text, nonce: Date.now(), products })
   }, [])
   const consumed = useRef<number | null>(null)
   useEffect(() => {
     if (!stylistRequest || loading || loadError || consumed.current === stylistRequest.nonce) return
     consumed.current = stylistRequest.nonce
-    openStylist(stylistRequest.text)
+    openStylist(stylistRequest.text, stylistRequest.products)
   }, [stylistRequest, loading, loadError, openStylist])
 
   const store: WardrobeStore = {

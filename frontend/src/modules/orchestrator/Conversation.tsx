@@ -1,6 +1,7 @@
 import { memo, type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import type { Briefing, TurnTrace } from '../../../../shared/orchestrator'
+import type { WardrobeProduct } from '../../../../shared/wardrobe-agent'
 import type { SectionDestination } from '../../sectionRoute'
 import { askLimits, insightExpired, shortStepSummary } from '../../../../shared/orchestrator-display.mjs'
 import { Icon } from '../research/icons'
@@ -142,7 +143,12 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
                 <button className="or-link" type="button"
                   onClick={() => onOpenSection({ domain: draft.domain, draftId: draft.id })}>Открыть черновик в разделе «{domainNames[draft.domain]}»<Icon name="arrow" size={14}/></button>
               </div>)}
-              {turn.reply.stylistRequest && <button className="or-link" type="button" onClick={() => onOpenSection({ domain: 'wardrobe', stylistText: turn.reply!.stylistRequest })}>
+              {turn.reply.stylistProducts?.length ? <>
+                <ProductCards products={turn.reply.stylistProducts} />
+                <button className="or-link" type="button" onClick={() => onOpenSection({ domain: 'wardrobe', stylistText: turn.reply!.stylistRequest ?? turn.question, stylistProducts: turn.reply!.stylistProducts })}>
+                  Добавить в список желаний у стилиста<Icon name="arrow" size={14}/>
+                </button>
+              </> : turn.reply.stylistRequest && <button className="or-link" type="button" onClick={() => onOpenSection({ domain: 'wardrobe', stylistText: turn.reply!.stylistRequest })}>
                 Открыть стилиста и подготовить карточку заново
               </button>}
               {turn.reply.trace && <TraceDetails trace={turn.reply.trace} />}
@@ -181,4 +187,26 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
         : <button type="submit" className="or-send" aria-label="Отправить вопрос" title="Отправить вопрос" disabled={!input.trim()}><Icon name="send" size={20}/></button>}
     </form>
   </dialog>
+}
+
+const safeLink = (url: string) => /^https?:\/\//i.test(url) ? url : undefined
+function productPrice(item: WardrobeProduct) {
+  if (item.draft.priceMinor !== null) return new Intl.NumberFormat('ru-RU', { style: 'currency', currency: item.draft.currency, maximumFractionDigits: 0 }).format(item.draft.priceMinor / 100)
+  return item.offer ? `${item.offer.amount} ${item.offer.currency}` : ''
+}
+
+/** Product cards the stylist found online: photo, price and shop. The wishlist itself is changed only in the wardrobe. */
+function ProductCards({ products }: { products: WardrobeProduct[] }) {
+  return <ul className="or-products" aria-label="Найденные товары">{products.map(item => {
+    const link = safeLink(item.source.url) ?? safeLink(item.draft.url)
+    return <li key={item.id} className="or-product">
+      {/^product-[a-f0-9-]{36}$/i.test(item.imageId) && <img src={'/api/wardrobe/agent/attachments/' + encodeURIComponent(item.imageId)} alt={item.draft.name} loading="lazy" />}
+      <div>
+        <strong>{item.draft.name}</strong>
+        <span>{[productPrice(item), item.shop].filter(Boolean).join(' · ')}</span>
+        {item.reason && <p>{item.reason}</p>}
+        {link && <a href={link} target="_blank" rel="noopener noreferrer nofollow">Открыть в магазине</a>}
+      </div>
+    </li>
+  })}</ul>
 }
