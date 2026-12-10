@@ -2,7 +2,7 @@ import type { Account, Category, FinanceAnalysisKind, FinanceAnalysisRequest, Op
 import { analysisPeriods, analysisRequestSchema, shiftDate } from './analysis.js'
 import { dateSchema, moscowToday } from './schema.js'
 
-export function analysisIntent(raw: string): Exclude<FinanceAnalysisKind, 'breakdown'> | undefined {
+export function analysisIntent(raw: string): FinanceAnalysisKind | undefined {
   const text = raw.trim().replace(/^\/finance(?:@\w+)?\s+/iu, '')
   if (text.startsWith('/')) return undefined
   // Descriptions and field edits may contain analytical keywords such as «подписка».
@@ -16,6 +16,7 @@ export function analysisIntent(raw: string): Exclude<FinanceAnalysisKind, 'break
   if (/необычн|подозрительн|аномал|дубликат|странн[а-яё]*\s+(?:трат|расход|списан)/iu.test(text)) return 'unusual'
   if (/(?:как[\s\S]*прошл|итог|сводк|отч[её]т)[\s\S]*недел|недельн[а-яё]*\s+(?:сводк|отч[её]т|итог)/iu.test(text)) return 'weekly'
   if (/(?:почему|за\s+сч[её]т\s+чего|объясни|разбери|проанализируй|сравни)[\s\S]*(?:расход|трат|списан|деньг)|(?:расход|трат)[\s\S]*(?:почему|измен|вырос|увелич|снизил|уменьшил)/iu.test(text)) return 'changes'
+  if (/(?:категор|расход|трат|деньг|покуп)/iu.test(text) && /больше\s+всего|крупнейш|сам[а-яё]*\s+крупн|(?:^|[^а-яё])топ(?:$|[^а-яё])|разбивк|детализац|по\s+категори/iu.test(text)) return 'breakdown'
   return undefined
 }
 const normalize = (text: string) => text.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е')
@@ -33,7 +34,7 @@ function matches<T extends Account | Category>(text: string, items: T[]) {
 
 export type AnalysisResolution = { request: FinanceAnalysisRequest; limitations?: string[]; question?: never } | { question: string; request?: never }
 /** Resolve explicit scope before a model sees tools; ambiguous parameters never silently become all expenses. */
-export function resolveAnalysisRequest(text: string, kind: Exclude<FinanceAnalysisKind, 'breakdown'>, accounts: Account[], categories: Category[], now: Date, previous: OperationFilter = {}): AnalysisResolution {
+export function resolveAnalysisRequest(text: string, kind: FinanceAnalysisKind, accounts: Account[], categories: Category[], now: Date, previous: OperationFilter = {}): AnalysisResolution {
   const today = moscowToday(now), source = normalize(text), limitations: string[] = []
   const carry = /эти[хм]?\s+(?:расход|трат)|этой\s+категор|этом\s+счет|том\s+же|той\s+же|а\s+теперь|только\s+по|сократ[а-я]*\s+их/iu.test(source) ? previous : {}
   const request: FinanceAnalysisRequest = { kind, ...(carry.accountId ? { accountId: carry.accountId } : {}), ...(carry.categoryId ? { categoryId: carry.categoryId } : {}), ...(carry.query ? { query: carry.query } : {}) }

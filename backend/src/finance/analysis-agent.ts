@@ -14,7 +14,7 @@ const explanationSchema = z.object({
 }).strict()
 
 /** Models choose investigation and the order of supported statements; arbitrary financial prose cannot introduce claims. */
-export async function runAnalysisAgent(port: AgentFinancePort, text: string, options: { kind: Exclude<FinanceAnalysisKind, 'breakdown'>; planner?: ResearchPlanner; now?: Date; signal?: AbortSignal; history?: { role: 'user' | 'assistant'; text: string }[]; filter?: OperationFilter }): Promise<AgentReply> {
+export async function runAnalysisAgent(port: AgentFinancePort, text: string, options: { kind: FinanceAnalysisKind; planner?: ResearchPlanner; now?: Date; signal?: AbortSignal; history?: { role: 'user' | 'assistant'; text: string }[]; filter?: OperationFilter }): Promise<AgentReply> {
   if (!port.analyze) return { outcome: 'error', text: 'Инструменты подробного анализа недоступны в этом подключении.', steps: [], method: 'rules' }
   const now = options.now || new Date(), signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(options.signal ? [options.signal] : [])])
   signal.throwIfAborted()
@@ -26,7 +26,7 @@ export async function runAnalysisAgent(port: AgentFinancePort, text: string, opt
   const tools = createAnalysisTools(port, fixed)
   const research = port.research && createSectionResearchTool(port.research.service, 'finance', port.research.profileId, signal)
   if (research) tools.push(research)
-  const primary = tools.find(tool => tool.name === ({ changes: 'finance_compare_expenses', unusual: 'finance_unusual_expenses', recurring: 'finance_recurring_expenses', scenario: 'finance_spending_scenario', weekly: 'finance_weekly_summary' } as const)[options.kind])!
+  const primary = tools.find(tool => tool.name === ({ changes: 'finance_compare_expenses', breakdown: 'finance_expense_breakdown', unusual: 'finance_unusual_expenses', recurring: 'finance_recurring_expenses', scenario: 'finance_spending_scenario', weekly: 'finance_weekly_summary' } as const)[options.kind])!
   const steps: AgentReply['steps'] = []
   const reports: FinanceAnalysis[] = []
   const facts = new Map<string, FinanceAnalysisFact>()

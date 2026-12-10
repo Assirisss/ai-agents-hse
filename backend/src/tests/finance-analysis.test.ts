@@ -119,6 +119,41 @@ test('routing reaches every analysis workflow without a model while entry comman
   assert.ok((await runFinanceCommands(port, '/expense 850 продукты', { now }))?.draft)
 })
 
+test('spending ranking reaches the analysis agent and preserves category totals and largest purchases', async () => {
+  const store = new MemoryFinanceStore(), finance = new FinanceService(store, undefined, undefined, { now: () => now })
+  const data = seedChanges()
+  data.operations.find(item => item.id === 'transport')!.amount = 220_000
+  data.operations.push(entry('food-second', '2026-10-12', 100_000))
+  await store.transact('review', target => Object.assign(target, data))
+  const original = await store.read('review'), port = financePort(finance, 'review')
+  const text = 'На какую категорию я потратил больше всего в этом месяце? Покажи сумму и самые крупные расходы.'
+  for (const query of [text, 'На что я больше всего денег потратил?', 'Покажи расходы по категориям', 'Покажи самые крупные расходы за этот месяц']) {
+    assert.equal(analysisIntent(query), 'breakdown')
+    assert.equal(await runFinanceCommands(port, query, { now }), null)
+  }
+  const planner: ResearchPlanner = { async next(messages) {
+    const report = JSON.parse(messages.find(item => item.tool_name === 'finance_expense_breakdown')!.content) as FinanceAnalysis
+    // A model selecting only the summary cannot discard the requested ranking and largest entries.
+    return { content: '', calls: [{ name: 'finance_explain_analysis', arguments: { factIds: [report.facts[0]!.id] } }] }
+  } }
+  const chat = new FinanceChatService(finance, planner, () => now), conversation = await chat.create('review')
+  const result = await chat.send('review', conversation.id, { turnId: randomUUID(), expectedRevision: 0, text })
+  const reply = result.conversation.messages.at(-1)!.reply!
+  assert.equal(reply.method, 'mixed')
+  assert.deepEqual(reply.analysis?.period, { from: '2026-10-01', to: '2026-10-19' })
+  assert.match(reply.text, /Больше всего расходов в категории «Продукты»: 3\s000,00/)
+  assert.match(reply.text, /Крупная запись: 2026-10-15, «Проездной», 2\s200,00/)
+  assert.ok(reply.steps.some(item => item.tool === 'finance_explain_analysis' && item.status === 'ok'))
+  const leader = reply.analysis!.facts.find(item => item.text.startsWith('Больше всего'))!
+  assert.deepEqual(leader.evidence[0]!.operationIds, ['food', 'food-second'])
+  const after = await store.read('review')
+  assert.deepEqual(after.operations, original.operations)
+  assert.deepEqual(after.drafts, original.drafts)
+  const withoutModel = await runFinanceAgent(port, text, { now })
+  assert.equal(withoutModel.method, 'rules')
+  assert.match(withoutModel.text, /Больше всего расходов в категории «Продукты»: 3\s000,00/)
+})
+
 test('scope resolution clarifies missing parameters and explicit new requests reset old filters', () => {
   const data = snapshot(), prior = { accountId: 'card', categoryId: 'transport' }
   const standalone = resolveAnalysisRequest('Почему в этом месяце потратил больше?', 'changes', data.accounts, data.categories, now, prior)

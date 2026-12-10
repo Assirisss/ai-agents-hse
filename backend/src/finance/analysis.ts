@@ -116,6 +116,15 @@ export function analyzeFinance(snapshot: FinanceSnapshot, raw: FinanceAnalysisRe
     }
   } else if (request.kind === 'breakdown') {
     add(`За ${period.from} — ${period.to} учтено ${money(total(current))} расходов по ${current.length} операциям.${label}`, [currentLink], 'fact', currentFilter)
+    if (!request.categoryId) {
+      const categories = [...groups(current, item => item.categoryId || '').entries()].map(([id, rows]) => ({ id, rows, amount: total(rows) })).sort((a, b) => b.amount - a.amount || a.id.localeCompare(b.id))
+      for (const [index, category] of categories.slice(0, 5).entries()) {
+        const filter = { ...currentFilter, categoryId: category.id || undefined }
+        const leader = index === 0 ? categories[1]?.amount === category.amount ? 'Одна из категорий с наибольшими расходами' : 'Больше всего расходов в категории' : 'Категория'
+        add(`${leader} «${categoryName(category.id)}»: ${money(category.amount)} (операций: ${category.rows.length}).`, [{ label: `Расходы: ${categoryName(category.id)}`, filter, operationIds: category.rows.map(item => item.id), count: category.rows.length }], 'fact', filter)
+        if (index === 0) result.facts.at(-1)!.required = true
+      }
+    }
     const descriptions = [...groups(current, item => normalized(item.description) || '(без описания)').values()].sort((a, b) => total(b) - total(a))
     for (const rows of descriptions.slice(0, 5)) {
       const item = rows[0]!
@@ -125,8 +134,9 @@ export function analyzeFinance(snapshot: FinanceSnapshot, raw: FinanceAnalysisRe
     }
     for (const item of [...current].sort((a, b) => b.amount - a.amount).slice(0, 3)) {
       add(`Крупная запись: ${item.date}, «${item.description || 'Без описания'}», ${money(item.amount)}.`, [{ label: 'Проверить запись', filter: { ...currentFilter, from: item.date, to: item.date, query: item.description || undefined }, operationIds: [item.id], count: 1 }])
+      result.facts.at(-1)!.required = true
     }
-    result.limitations.push('Одинаковые описания сгруппированы по тексту; это не подтверждает одного продавца. Показаны 5 крупнейших групп и 3 крупнейшие записи.')
+    result.limitations.push('Одинаковые описания сгруппированы по тексту; это не подтверждает одного продавца. Показаны до 5 крупнейших категорий, 5 групп описаний и 3 крупнейших записей.')
   } else if (request.kind === 'unusual') {
     add(`Проверено ${current.length} расходных записей за ${period.from} — ${period.to}.${label}`, [currentLink])
     const baselineFilter = { ...scope, from: shiftDate(period.from, -90), to: shiftDate(period.from, -1), kind: 'expense' as const }
