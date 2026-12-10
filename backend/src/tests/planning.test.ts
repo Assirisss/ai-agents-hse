@@ -571,16 +571,45 @@ void test('assistant dispatcher answers simple requests by rules and sends only 
   const route = (text: string, followUp = false) => dispatch(text, context, followUp).route
   assert.equal(route('что у меня завтра?'), 'day_plan')
   assert.equal(route('план на сегодня'), 'day_plan')
+  assert.equal(route('Какой план на завтра?'), 'day_plan')
+  assert.equal(route('Что завтра?'), 'day_plan')
+  assert.equal(route('Какие у меня встречи завтра?'), 'day_plan')
+  assert.equal(dispatch('Что у меня в ср?', context).date, '2026-10-21')
+  assert.equal(dispatch('покажи расписание на 21 октября', context).date, '2026-10-21')
   assert.equal(route('какие планы на следующей неделе?'), 'week')
+  assert.equal(route('План недели'), 'week')
   assert.equal(route('когда я свободен на 2 часа?'), 'free_slots')
+  assert.equal(route('Когда я могу?'), 'free_slots')
+  assert.equal(dispatch('Найди мне свободное время на 45 минут', context).minutes, 45)
+  assert.equal(dispatch('Когда завтра я свободен?', context).date, '2026-10-20')
+  assert.equal(dispatch('Свободное окно в понедельник', context).days, 1)
   assert.deepEqual([dispatch('когда я свободен на 2 часа на этой неделе?', context).minutes, dispatch('когда я свободен на 2 часа на этой неделе?', context).days], [120, 7])
+  const slots = dispatch('Есть ли свободное окно завтра на 2 ч?', context)
+  assert.deepEqual([slots.route, slots.date, slots.days, slots.minutes], ['free_slots', '2026-10-20', 1, 120])
+  const fractionalSlot = dispatch('Когда я свободен на 1.5 часа?', context)
+  assert.deepEqual([fractionalSlot.date, fractionalSlot.days, fractionalSlot.minutes], ['2026-10-19', 5, 90])
   assert.equal(route('какие задачи просрочены?'), 'tasks')
+  assert.equal(route('Задачи на сегодня'), 'tasks')
   assert.equal(route('завтра в 15 созвон с бухгалтером'), 'draft')
+  assert.equal(route('Завтра в 15 встреча с И. Ивановым'), 'draft')
   assert.equal(route('купить молоко'), 'draft')
   assert.equal(route('распланируй подготовку к экзамену: 6 часов до пятницы'), 'agent')
   assert.equal(route('успею ли я всё сделать до пятницы?'), 'agent')
+  assert.equal(route('Когда завтра свободное окно и какую просроченную задачу лучше закрыть в это время?'), 'agent')
+  assert.equal(route('К пятнице нужно два часа на подготовку. Впиши её между встречами по часу.'), 'agent')
+  assert.equal(route('План на завтра и свободные окна'), 'agent')
+  assert.equal(route('Просроченные задачи и свободные окна на сегодня'), 'agent')
+  assert.equal(route('Мои дела и встречи на завтра'), 'agent')
+  assert.equal(route('Поставь самую срочную задачу в календарь на завтра'), 'agent')
+  assert.equal(route('Запланируй самую срочную на завтра'), 'agent')
+  assert.equal(route('Запланируй подготовку к экзамену блоками по 45 минут'), 'agent')
+  assert.equal(route('Встреча в пятницу в 16, если окно свободно'), 'agent')
+  assert.equal(route('Проверь календарь и выбери самое раннее окно для работы'), 'agent')
   assert.equal(route('да', true), 'agent')
   assert.equal(route('а можно не больше одного блока в день?', true), 'agent')
+  assert.equal(route('Сдвинь на пятницу после обеда', true), 'agent')
+  assert.equal(route('На полчаса позже, пожалуйста', true), 'agent')
+  assert.equal(route('На вторник, пожалуйста', true), 'agent')
 })
 
 void test('agent: reads free time, lets code place blocks, returns a draft and saves nothing by itself', async () => {
@@ -628,6 +657,50 @@ void test('agent proposals are checked by code: past dates, conflicts and the bu
   service.close()
 })
 
+void test('auto mode looks up a task and keeps its checked time blocks as the draft', async t => {
+  const model = new ScriptedAgentModel([
+    () => ({ content: '', calls: [{ id: 'tasks', name: 'list_tasks', arguments: { query: 'Кедр' } }] }),
+    (messages) => {
+      const [task] = lastTool(messages)
+      assert.equal(task.title, 'Проверить сборку')
+      return { content: '', calls: [
+        { id: 'blocks', name: 'plan_blocks', arguments: {
+          title: task.title, total_minutes: task.minutes, block_minutes: 45, until: task.due,
+        } },
+        { id: 'replace', name: 'propose', arguments: {
+          items: [{ kind: 'task', title: 'Проверить сборку', date: task.due }],
+        } },
+        { id: 'shorter', name: 'plan_blocks', arguments: {
+          title: task.title, total_minutes: 15, block_minutes: 15, until: task.due,
+        } },
+      ] }
+    },
+    () => {
+      assert.equal(model.seen.at(-1)?.tools.includes('propose'), false)
+      assert.equal(model.seen.at(-1)?.tools.includes('plan_blocks'), false)
+      return { content: 'Подготовил два блока по 45 минут.', calls: [] }
+    },
+  ])
+  const { service, store } = setup({ agentModel: model })
+  t.after(() => service.close())
+  service.createTask('default', { title: 'Проверить сборку', project: 'Кедр', due: '2026-10-19', durationMinutes: 90 })
+  service.createEvent('default', { title: 'Первая встреча', start: '2026-10-19T06:00:00Z', end: '2026-10-19T08:00:00Z' })
+  service.createEvent('default', { title: 'Вторая встреча', start: '2026-10-19T09:00:00Z', end: '2026-10-19T12:00:00Z' })
+
+  const reply = await service.ask('default', { message: 'Какие задачи по проекту Кедр успею сегодня? Поставь время на самую срочную между встречами, по 45 минут за раз.' })
+  assert.equal(reply.route, 'agent')
+  assert.deepEqual(reply.steps.map(step => [step.tool, step.status]), [
+    ['list_tasks', 'ok'], ['plan_blocks', 'ok'], ['propose', 'error'], ['plan_blocks', 'error'],
+  ])
+  assert.ok(reply.draft)
+  assert.deepEqual(reply.draft.items.map(item => [item.start, item.durationMinutes]), [
+    ['2026-10-19T08:00:00.000Z', 45],
+    ['2026-10-19T12:00:00.000Z', 45],
+  ])
+  assert.equal(store.events('default').length, 2)
+  assert.equal(service.confirmDraft('default', reply.draft.id).created.events.length, 2)
+})
+
 void test('without a model the assistant still answers simple requests and explains the limit', async () => {
   const { service } = setup()
   service.createTask('default', { title: 'Налог', due: '2026-10-15' })
@@ -637,6 +710,12 @@ void test('without a model the assistant still answers simple requests and expla
   const planning = await service.ask('default', { message: 'распланируй мне неделю' })
   assert.equal(planning.route, 'help')
   assert.match(planning.answer, /нужна модель/)
+  const compound = await service.ask('default', { message: 'Когда завтра свободное окно и какую задачу лучше закрыть в это время?' })
+  assert.deepEqual([compound.route, compound.draft], ['help', null])
+  const unknown = await service.ask('default', { message: 'Лекции перенесли?' })
+  assert.deepEqual([unknown.route, unknown.draft], ['help', null])
+  const taskSelection = await service.ask('default', { message: 'Поставь самую срочную задачу в календарь на завтра' })
+  assert.deepEqual([taskSelection.route, taskSelection.draft], ['help', null])
   const draft = await service.ask('default', { message: 'завтра в 15 созвон' })
   assert.deepEqual([draft.route, draft.draft?.items[0].start], ['draft', '2026-10-20T12:00:00.000Z'])
   service.close()
