@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { AssistantReply, AssistantRoute, AssistantStep, DraftItem, PlanningDraft, PlanningTask } from '../../../shared/planning.js'
 import { freeSlots, isOverdue, taskDueDate, taskLine, weekText } from './agenda.js'
-import { parseItem, type ParseContext } from './dateparse.js'
+import { calendarDayPattern, parseItem, type ParseContext } from './dateparse.js'
 import type { ChatMessage, ToolModel, ToolSpec } from './model.js'
 import { assistantRequestSchema, proposalSchema } from './schema.js'
 import type { PlanningService } from './service.js'
@@ -22,9 +22,28 @@ type Request = z.infer<typeof assistantRequestSchema>
 type Dispatch = { route: AssistantRoute; reason: string; date?: string; days?: number; minutes?: number }
 
 const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/ё/g, 'е').trim()
-const questionStart = /^(когда|сколько|что|какие|какой|какая|каких|есть ли|прочитай|перечисли|назови|покажи|найди|подскажи|где|чем|во сколько|у меня|я свободен|свободен ли)/
+const questionStart = /^(?:когда|сколько|что|какие|какой|какая|каких|есть ли|прочитай|перечисли|назови|покажи|найди|подскажи|где|чем|во сколько|у меня|мои дела|я свобод(?:ен|на)|свобод(?:ен|на) ли|план на|расписание на|свободные окна|свободное время|список (?:дел|задач)|(?:открытые |просроченные )?задачи|проверь календарь)(?=\s|[?!]|$)/
 const agentVerbs = /(помоги|распланируй|спланируй|предложи|разбей|подбери|организуй|перенеси|оптимизируй|составь|раскидай|распредели|посоветуй|как лучше|что важнее|приоритет|успею ли|уложусь ли)/
-const planWords = /(план|расписани|что у меня|какие (дела|события|встречи)|что (запланировано|будет)|чем я занят|занят ли)/
+const schedulingAction = /(?:^|[\s,.!?])(?:впиши|втисни|уложи|сдвинь|выдели(?: мне)? время|поставь(?: мне)? время|найди(?: свободное)? время)(?=\s|$)/
+const schedulingConstraint = /(?:^|[\s,])(?:блоками по|между (?:встречами|созвонами)|если (?:есть )?(?:окно|свобод)|(?:поставь|запланируй) (?:в календарь )?(?:самую срочную|эту|существующую|просроченную)(?=\s|$))/
+const followUpDate = new RegExp(`^${calendarDayPattern}(?:,? пожалуйста)?$`)
+const weekPeriod = '(?:(?:(?:этой|следующей) )?недели|на (?:(?:этой|следующей) )?неделе|на (?:(?:эту|следующую) )?неделю)'
+const planQuery = '(?:план|расписание|покажи (?:план|расписание)|что у меня|какой (?:у меня )?план|какие (?:у меня )?(?:планы|дела|события|встречи)|что (?:запланировано|будет)|чем я занята?|занята? ли я)'
+const dayQuery = new RegExp(`^(?:${planQuery}(?: (?<dayLast>${calendarDayPattern}))?|что (?<dayAfterWhat>${calendarDayPattern})|(?<dayFirst>${calendarDayPattern}) ${planQuery})$`)
+const weekQuery = new RegExp(`^${planQuery} ${weekPeriod}$`)
+const weekPhrase = new RegExp(`^${weekPeriod}$`)
+const taskQuery = '(?:мои дела|список (?:дел|задач)|что (?:мне )?(?:нужно|надо) сделать|(?:какие (?:у меня )?|покажи )?(?:открытые |просроченные )?задачи(?: у меня| просрочены)?)'
+const tasksQuery = new RegExp(`^${taskQuery}(?: ${calendarDayPattern})?$`)
+const slotQuery = String.raw`(?:когда (?:я )?(?:свобод(?:ен|на)|могу)|я свобод(?:ен|на)|свобод(?:ен|на) ли(?: я)?|найди (?:мне )?(?:свободное )?время(?: для [\p{L}-]+)?|есть ли (?:у меня )?время|(?:есть ли (?:у меня )?|покажи )?(?:свободное время|(?:свободные )?окна|(?:свободное )?окно))`
+const slotPeriod = `(?:${calendarDayPattern}|${weekPeriod})`
+const numericDuration = String.raw`(\d+(?:[.,]\d+)?)\s*(час(?:а|ов)?|ч|мин(?:ут[уы]?)?)`
+const numericDurationPattern = new RegExp(String.raw`${numericDuration}(?!\p{L})`, 'u')
+const slotLength = `(?:на |от )?(?:${numericDuration}|полчаса|полтора часа|час)`
+const slotsQuery = new RegExp(
+  `^(?:${slotQuery}(?: (?<periodFirst>${slotPeriod})(?: ${slotLength})?| ${slotLength}(?: (?<periodLast>${slotPeriod}))?)?|` +
+  `когда (?<periodMiddle>${slotPeriod}) (?:я )?(?:свобод(?:ен|на)|могу)(?: ${slotLength})?)$`,
+  'u',
+)
 
 function mentionedDate(text: string, context: ParseContext) {
   const item = parseItem(text, context)
@@ -35,33 +54,45 @@ function mentionedDate(text: string, context: ParseContext) {
 function durationOf(text: string) {
   if (/полтора\s+час/.test(text)) return 90
   if (/полчаса/.test(text)) return 30
-  const match = /(\d+(?:[.,]\d)?)\s*(час|ч\b|мин)/.exec(text)
+  const match = numericDurationPattern.exec(text)
   if (match) return Math.round(Number(match[1].replace(',', '.')) * (match[2].startsWith('мин') ? 1 : 60))
-  return /\bчас\b|на час/.test(text) ? 60 : undefined
+  return undefined
 }
 
 /** Ordinary code decides where a request goes; the model is not needed to route it. */
-export function dispatch(message: string, context: ParseContext, followUp = false): Dispatch {
+export function dispatch(message: string, context: ParseContext, followUp = false, allowPartialRead = false): Dispatch {
   const text = normalize(message)
   const question = text.includes('?') || questionStart.test(text)
+  const command = text.replace(/[.?!\s]+$/, '').replace(/\s+/g, ' ')
   // «да», «давай», «а на четверг?» only make sense together with the previous answer.
-  if (followUp && (/^(да|нет|ок|окей|давай|хорошо|сделай|согласен|подходит|не подходит|лучше|а |и |тогда|только|не надо|измени|убери|добавь ещ)/.test(text) || text.split(/\s+/).length <= 2)) return { route: 'agent', reason: 'Продолжение разговора — отвечает агент с учётом истории.' }
+  if (followUp && (/^(да|нет|ок|окей|давай|хорошо|сделай|согласен|подходит|не подходит|лучше|а |и |тогда|только|не надо|измени|убери|добавь ещ)/.test(text) || /(?:^|\s)(?:позже|раньше)(?=[\s,.!?]|$)/.test(text) || followUpDate.test(command) || text.split(/\s+/).length <= 2)) return { route: 'agent', reason: 'Продолжение разговора — отвечает агент с учётом истории.' }
   if (agentVerbs.test(text)) return { route: 'agent', reason: 'Просьба спланировать или посоветовать: последовательность шагов заранее неизвестна — нужен агент.' }
-  const date = mentionedDate(message, context)
   const today = localDate(context.now, context.timeZone)
-  if (/(свобод|окн[оа]\b|окон|найди время|когда (я )?могу|есть (ли )?время)/.test(text)) {
-    const week = /недел/.test(text)
-    const from = /следующ\S* недел/.test(text) ? addDays(today, 8 - weekday(today)) : date ?? today
-    return { route: 'free_slots', reason: 'Поиск свободного времени — расчёт по календарю, без модели.', date: from, days: date && !week ? 1 : week ? 7 : 5, minutes: durationOf(text) ?? 60 }
+  const nextWeek = /следующ\S* недел/.test(command)
+  const slots = slotsQuery.exec(command)
+  if (slots || (allowPartialRead && /свобод|окон|окн[оа](?:\s|$)|найди (?:мне )?время/.test(command))) {
+    const period = slots?.groups?.periodFirst ?? slots?.groups?.periodLast ?? slots?.groups?.periodMiddle
+    const week = slots ? weekPhrase.test(period ?? '') : /(?:^|\s)недел[а-я]*(?=\s|$)/.test(command)
+    const dateText = slots ? period : message
+    const date = !week && dateText ? mentionedDate(dateText, context) : undefined
+    if (!period || date || week) {
+      const from = nextWeek ? addDays(today, 8 - weekday(today)) : date ?? today
+      return { route: 'free_slots', reason: 'Поиск свободного времени — расчёт по календарю, без модели.', date: from, days: date ? 1 : week ? 7 : 5, minutes: durationOf(command) ?? 60 }
+    }
   }
-  if (/(задач|просроч|что (мне )?(нужно|надо) сделать|список дел|мои дела)/.test(text) && (question || /^(задачи|просрочен|мои дела|список)/.test(text))) return { route: 'tasks', reason: 'Список задач — выборка из базы, без модели.' }
-  if (/недел/.test(text) && (question || planWords.test(text))) {
-    const from = /следующ\S* недел/.test(text) ? addDays(today, 8 - weekday(today)) : today
+  if (tasksQuery.test(command) || (allowPartialRead && /задач|просроч/.test(command))) return { route: 'tasks', reason: 'Список задач — выборка из базы, без модели.' }
+  if (weekQuery.test(command)) {
+    const from = nextWeek ? addDays(today, 8 - weekday(today)) : today
     return { route: 'week', reason: 'План на неделю — расчёт по календарю, без модели.', date: from }
   }
-  if ((question || /^план/.test(text)) && (planWords.test(text) || /(сегодня|завтра|послезавтра|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)/.test(text))) return { route: 'day_plan', reason: 'План на день — расчёт по календарю, без модели.', date: date ?? today }
-  if (!question) return { route: 'draft', reason: 'Похоже на новое дело — черновик по правилам.' }
-  return { route: 'agent', reason: 'Вопрос не подходит под готовые сценарии — нужен агент.' }
+  const day = dayQuery.exec(command)
+  if (day) {
+    const period = day.groups?.dayLast ?? day.groups?.dayAfterWhat ?? day.groups?.dayFirst
+    const date = period ? mentionedDate(period, context) : today
+    if (date) return { route: 'day_plan', reason: 'План на день — расчёт по календарю, без модели.', date }
+  }
+  if (question || slots || day || schedulingAction.test(command) || schedulingConstraint.test(command)) return { route: 'agent', reason: 'Запрос не подходит под готовые сценарии — нужен агент.' }
+  return { route: 'draft', reason: 'Похоже на новое дело — черновик по правилам.' }
 }
 
 function slotsText(service: PlanningService, profileId: string, from: string, days: number, minutes: number) {
@@ -109,6 +140,8 @@ async function runAgent(service: PlanningService, profileId: string, request: Re
   const deadline = AbortSignal.timeout(agentBudget.durationMs)
   const signal = runtime.signal ? AbortSignal.any([deadline, runtime.signal]) : deadline
   let draft: PlanningDraft | null = null
+  let hasTimeBlockDraft = false
+  const blockedByDraft = (name: string) => hasTimeBlockDraft && (name === 'plan_blocks' || name === 'propose')
   let calls = 0, proposals = 0, modelCalls = 0
 
   /** A deadline phrase from the user («до пятницы») is resolved by the rule parser, not by the model. */
@@ -227,6 +260,7 @@ async function runAgent(service: PlanningService, profileId: string, request: Re
         }))
         const shortfall = remaining > 0 ? `Не хватило свободного времени: размещено ${formatMinutes(args.total_minutes - remaining)} из ${formatMinutes(args.total_minutes)}.` : null
         const saved = saveDraft(items, `Черновик: ${blocks.length} блок(ов) по свободным окнам до ${until}, расчёт выполнен кодом.${shortfall ? ` ${shortfall}` : ''}`)
+        hasTimeBlockDraft = true
         return {
           summary: `${blocks.length} блок(ов), ${formatMinutes(args.total_minutes - remaining)} до ${until}, не больше ${perDay} в день${shortfall ? ' — не всё поместилось' : ''}`,
           result: { draftId: saved.id, blocks: blocks.map((block) => `${localDate(block.start, timeZone)} ${localTime(block.start, timeZone)}–${localTime(block.end, timeZone)}`), requested: { title: args.title, totalMinutes: args.total_minutes, blockMinutes: args.block_minutes, until, perDay }, placedMinutes: args.total_minutes - remaining, shortfall },
@@ -234,7 +268,7 @@ async function runAgent(service: PlanningService, profileId: string, request: Re
       },
     },
     propose: {
-      description: 'Предложить новые события и задачи. Ничего не сохраняет: создаёт черновик, пользователь подтвердит его сам. Повторный вызов заменяет предыдущий черновик. date — YYYY-MM-DD, start/end — ЧЧ:ММ местного времени; для события start обязателен, у задачи start — время срока (необязательно).',
+      description: 'Предложить новые события и задачи. Ничего не сохраняет: создаёт черновик, пользователь подтвердит его сам. Повторный вызов заменяет предыдущий черновик от propose. date — YYYY-MM-DD, start/end — ЧЧ:ММ местного времени; для события start обязателен, у задачи start — время срока (необязательно).',
       schema: proposalSchema,
       run: async (args: z.infer<typeof proposalSchema>) => {
         const items: DraftItem[] = []
@@ -285,6 +319,7 @@ async function runAgent(service: PlanningService, profileId: string, request: Re
       if (++calls > agentBudget.toolCalls) throw new Error('Бюджет инструментов исчерпан — ответь по собранным данным')
       const tool = tools[name]
       if (!tool) throw new Error(`Нет инструмента ${name}`)
+      if (blockedByDraft(name)) throw new Error('Временные блоки уже в черновике. Ответь по результату plan_blocks.')
       const args = tool.schema.parse(typeof raw === 'string' ? JSON.parse(raw || '{}') : raw ?? {})
       const { result, summary } = await tool.run(args as never)
       steps.push({ tool: name, status: 'ok', summary, durationMs: Math.round(performance.now() - started) })
@@ -299,7 +334,9 @@ async function runAgent(service: PlanningService, profileId: string, request: Re
 
   const system = `Ты — ассистент раздела «Дела и календарь». Отвечай по-русски, коротко и по делу.
 Факты о расписании и задачах бери только из инструментов; не придумывай события, задачи и свободное время.
+Для выбора из существующих задач вызови list_tasks. Учитывай срок, приоритет и длительность. Если пользователь просит выделить время на выбранную задачу, передай её название и длительность в plan_blocks.
 Чтобы распределить работу по времени («нужно 6 часов до пятницы блоками по 2 часа») — вызови plan_blocks: время рассчитает код. Сам часы не складывай и не считай.
+Когда plan_blocks вернёт draftId, покажи пользователю этот черновик и перечисли его блоки.
 Чтобы предложить конкретные события или задачи — сначала посмотри свободное время (find_free_slots или get_day_plan), затем вызови propose.
 plan_blocks и propose создают только черновик, это безопасно: вызывай их сразу, не спрашивай разрешения. Пользователь сохранит черновик сам; не говори, что уже записал.
 Даты — YYYY-MM-DD: бери их из списка nextDays в контексте, не вычисляй сам. Время — ЧЧ:ММ местного времени пользователя. В plan_blocks срок можно передать словами пользователя («до пятницы»). Не ставь события на занятое время; вне рабочих часов — только если пользователь просит.
@@ -320,7 +357,8 @@ plan_blocks и propose создают только черновик, это бе
     for (let turn = 0; turn < agentBudget.modelTurns && !signal.aborted; turn++) {
       const last = turn === agentBudget.modelTurns - 1 || calls >= agentBudget.toolCalls
       if (last) messages.push({ role: 'user', content: 'Инструменты больше недоступны. Ответь пользователю по уже собранным данным.' })
-      const available = research?.available === false ? specs.filter(tool => tool.name !== research.name) : specs
+      const available = specs.filter(tool => !blockedByDraft(tool.name) &&
+        !(research?.available === false && tool.name === research.name))
       modelCalls++
       const reply = await model.chat(messages, last ? [] : available, signal)
       const content = reply.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
@@ -356,9 +394,10 @@ export async function answerRequest(service: PlanningService, profileId: string,
   const settings = service.settings(profileId)
   const context = { now: service.now(), timeZone: settings.timeZone }
   const base = { id: randomUUID(), message: request.message, createdAt: service.now().toISOString() }
+  const allowPartialRead = runtime.intent === 'read' && !model
   const decision: Dispatch = request.mode === 'agent' ? { route: 'agent', reason: 'Агент вызван явно.' } : model && service.research && requestsSectionResearch(request.message)
     ? { route: 'agent', reason: 'Для вопроса нужны источники за пределами календаря.' }
-    : dispatch(request.message, context, request.history.length > 0)
+    : dispatch(request.message, context, request.history.length > 0, allowPartialRead)
 
   if (runtime.intent === 'read' && decision.route === 'draft') {
     decision.route = /задач/iu.test(request.message) ? 'tasks' : 'agent'
@@ -366,12 +405,8 @@ export async function answerRequest(service: PlanningService, profileId: string,
   }
   if (decision.route === 'agent') {
     if (!model) {
-      const fallback = request.mode === 'agent' ? { route: 'help' as const, reason: 'Модель не настроена.' } : { ...dispatch(request.message.replace(/[?]/g, ''), context), reason: 'Модель не настроена — выполнен ближайший сценарий без неё.' }
-      if (fallback.route === 'agent' || fallback.route === 'help' || (runtime.intent === 'read' && fallback.route === 'draft')) {
-        return { ...base, route: 'help', outcome: 'error', draft: null, steps: [], model: null, notes: [decision.reason, 'Модель не настроена: задайте PLANNING_LLM_MODEL в backend/.env.'],
-          answer: 'Для такого запроса нужна модель, а она не настроена. Без неё я умею: «что у меня завтра», «план на неделю», «когда я свободен на 2 часа», «какие задачи просрочены», а также добавлять дела фразами вроде «завтра в 15 созвон».' }
-      }
-      return answerRoute(service, profileId, request, fallback, base, [decision.reason, fallback.reason], runtime)
+      return { ...base, route: 'help', outcome: 'error', draft: null, steps: [], model: null, notes: [decision.reason, 'Для работы агента настройте модель планировщика.'],
+        answer: 'Для такого запроса нужна модель, а она не настроена. Можно отдельно спросить про план на день, свободное время или задачи. Для нового события укажите дату и время.' }
     }
     const result = await runAgent(service, profileId, request, model, runtime)
     return { ...base, route: 'agent', outcome: result.outcome, modelCalls: result.modelCalls, answer: result.answer, draft: result.draft, steps: result.steps, model: model.model, notes: [decision.reason, ...result.notes] }
