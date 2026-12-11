@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { devices, expect, test, type Page } from '@playwright/test'
 import type { Occurrence } from '../../shared/planning'
 import type { WardrobeWeatherDay } from '../../shared/wardrobe-context'
 import type { Garment, Outfit, WearEvent } from '../src/modules/wardrobe/types'
@@ -87,3 +87,40 @@ test('single-item swaps remain available and marking a variant as worn keeps it 
   await expect(look.getByText(/вариант 2 из 2/)).toBeVisible()
   await expect(look.getByRole('heading')).not.toHaveText(name!)
 })
+
+for (const device of [
+  { name: 'desktop', viewport: { width: 1512, height: 720 }, hasTouch: false, isMobile: false },
+  { name: 'iPhone 13 touch', viewport: devices['iPhone 13'].viewport, hasTouch: true, isMobile: true },
+]) {
+  test.describe(device.name, () => {
+    test.use({ viewport: device.viewport, hasTouch: device.hasTouch, isMobile: device.isMobile, reducedMotion: 'reduce' })
+
+    test('the section header stays above the greeting and variant controls remain reachable after scrolling', async ({ page }) => {
+      await openWardrobe(page, [garment('top', 'Свитер', 'tops'), garment('other-top', 'Рубашка', 'tops'), garment('bottom', 'Джинсы', 'bottoms'), garment('coat', 'Пальто', 'outerwear')], [])
+      const look = page.getByRole('region', { name: 'Образ дня' })
+      await expect(look.getByText(/вариант 1 из 3/)).toBeVisible()
+      const main = page.locator('#main-content')
+      const layout = () => main.evaluate(element => ({
+        scrollTop: element.scrollTop,
+        overflowX: element.scrollWidth - element.clientWidth,
+        headerBottom: element.querySelector('.w-head')!.getBoundingClientRect().bottom,
+        greetingTop: element.querySelector('.w-today-head h2')!.getBoundingClientRect().top,
+      }))
+      const initial = await layout()
+      expect(initial.headerBottom).toBeLessThan(initial.greetingTop)
+      expect(initial.overflowX).toBeLessThanOrEqual(1)
+      const next = look.getByRole('button', { name: 'Другой вариант' })
+      if (device.hasTouch) await next.tap()
+      else await next.click()
+      await expect(look.getByText(/вариант 2 из 3/)).toBeVisible()
+
+      await main.evaluate(element => { element.scrollTop = 120 })
+      await expect.poll(async () => (await layout()).scrollTop).toBeGreaterThan(80)
+      const scrolled = await layout()
+      expect(scrolled.headerBottom).toBeLessThan(scrolled.greetingTop)
+      if (device.hasTouch) await next.tap()
+      else await next.click()
+      await expect(look.getByText(/вариант 3 из 3/)).toBeVisible()
+    })
+  })
+}
