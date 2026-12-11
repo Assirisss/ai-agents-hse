@@ -76,10 +76,9 @@ test('Graphite uses OpenRouter for the coach tools and hands off a profile-scope
     assert.equal(input.tool_choice, 'required')
     assert.deepEqual(input.provider, { require_parameters: true, allow_fallbacks: false })
     assert.equal(input.response_format, undefined)
-    if (++sent === 1) return call('find_exercises', { query: 'Ходьба' })
-    const [assistant, tool] = input.messages.slice(-2)
-    assert.equal(assistant.tool_calls[0].id, tool.tool_call_id)
-    assert.match(tool.content, /walking/)
+    sent++
+    assert.deepEqual(input.tools.map((item: { function: { name: string } }) => item.function.name), ['prepare_workout', 'finish'])
+    assert.match(input.messages.at(-1).content, /"exerciseCatalog".*"id":"walking"/)
     return call('prepare_workout', { mode: 'suggest', date, targetMinutes: 20,
       workout: { name: 'Ходьба', location: 'home', entries: [{ exerciseId: 'walking', name: 'Ходьба',
         kind: 'cardio', bodyweight: false, sets: [], minutes: 20, distanceKm: null }] },
@@ -94,7 +93,7 @@ test('Graphite uses OpenRouter for the coach tools and hands off a profile-scope
   assert.equal(response.statusCode, 200)
   const reply = response.json<OrchestratorReply>()
   assert.deepEqual(reply.steps.map(step => [step.domain, step.status]), [['health', 'ok']])
-  assert.equal(reply.trace.usage.modelCalls, 2)
+  assert.equal(reply.trace.usage.modelCalls, 1)
   assert.equal(health.store.aiUsage(), sent)
   const path = '/api/sport/agent/drafts/' + reply.drafts[0].id
   const draft = (await app.inject(path + '?profileId=owner')).json()
@@ -106,7 +105,7 @@ test('Graphite uses OpenRouter for the coach tools and hands off a profile-scope
   } })
   assert.equal(confirmed.statusCode, 200, confirmed.body)
   assert.equal(health.store.list('owner', 'workouts').length, 1)
-  assert.equal(sent, 2)
+  assert.equal(sent, 1)
 })
 
 test('OpenRouter coach photo submits an image only to structured completion and creates a review draft', async t => {
@@ -217,5 +216,35 @@ test('the compact tool schema keeps strict server validation of Polza AI drafts'
   assert.equal(response.statusCode, 502)
   assert.match(response.body, /Аргументы функции тренера не прошли проверку/)
   assert.equal(health.store.aiUsage(), 1)
+  assert.deepEqual(health.store.list('owner', 'workouts'), [])
+})
+
+test('a standalone Polza workout spends its calls on proposals and still rejects invented exercise IDs', async t => {
+  let sent = 0
+  const { app, health } = setup(t, async (url, init) => {
+    assert.equal(url, polzaEndpoint)
+    const input = JSON.parse(String(init?.body))
+    assert.deepEqual(input.tools.map((item: { function: { name: string } }) => item.function.name), ['prepare_workout', 'finish'])
+    if (++sent === 1) {
+      const { exerciseCatalog } = JSON.parse(input.messages.at(-1).content)
+      assert.ok(exerciseCatalog.some((item: { id: string }) => item.id === 'push-ups'))
+    } else {
+      assert.match(input.messages.at(-1).content, /только ID из переданного exerciseCatalog/)
+    }
+    return call('prepare_workout', { mode: 'record', date, targetMinutes: 20,
+      workout: { name: 'Тренировка дома', location: 'home', entries: [{ exerciseId: sent === 1 ? 'invented' : 'push-ups',
+        name: 'Отжимания', kind: 'strength', bodyweight: true, sets: [{ reps: 8, weight: 40 }], minutes: null, distanceKm: null }] },
+    })
+  }, polzaEnv)
+  const response = await app.inject({ method: 'POST', url: '/api/sport/agent/chat?profileId=owner', payload: {
+    date, message: 'Составь черновик домашней тренировки на 20 минут без инвентаря.',
+  } })
+  assert.equal(response.statusCode, 200, response.body)
+  const reply = response.json<CoachReply>()
+  assert.deepEqual(reply.steps.map(step => step.tool), ['model', 'prepare_workout', 'model', 'prepare_workout'])
+  assert.equal(reply.usage.modelCalls, 2)
+  assert.equal(health.store.aiUsage(), 2)
+  assert.equal(reply.draft?.kind, 'workouts')
+  assert.deepEqual(reply.draft.workout.entries.map(entry => [entry.exerciseId, entry.sets[0].weight]), [['push-ups', null]])
   assert.deepEqual(health.store.list('owner', 'workouts'), [])
 })
