@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { ToolCall, ToolDefinition } from '../trends/planner.js'
 import { workoutReplySchema } from './ai-schema.js'
+import { compactHealthSchema } from './completion.js'
 import { dateSchema, identifier } from './schema.js'
 
 const content = z.string().trim().min(1).max(4000)
@@ -39,9 +40,13 @@ const descriptions: Record<keyof typeof actions, string> = {
   finish: 'Ответить или задать уточняющий вопрос. После чтения дневника выбери ID фактов для ответа.',
 }
 
-export const coachTools: ToolDefinition[] = Object.entries(actions).map(([name, schema]) => ({
-  name, description: descriptions[name as keyof typeof actions], parameters: z.toJSONSchema(schema),
-}))
+function toolDefinitions(encode: (schema: z.ZodType) => Record<string, unknown>): ToolDefinition[] {
+  return Object.entries(actions).map(([name, schema]) => ({
+    name, description: descriptions[name as keyof typeof actions], parameters: encode(schema),
+  }))
+}
+export const coachTools = toolDefinitions(schema => z.toJSONSchema(schema))
+export const compactCoachTools = toolDefinitions(compactHealthSchema)
 
 export function parseCoachCall(call: ToolCall): Action {
   if (!Object.hasOwn(actions, call.name)) throw new Error('Неизвестный инструмент')

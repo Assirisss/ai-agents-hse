@@ -17,6 +17,8 @@ const env = {
   HEALTH_RUNPOD_ENDPOINT_ID: 'not-used', HEALTH_RUNPOD_API_KEY: 'not-used',
   HEALTH_OPENROUTER_MODEL: model,
 }
+const polzaEndpoint = 'https://polza.ai/api/v1/chat/completions'
+const polzaEnv = { HEALTH_AI_PROVIDER: 'polza', POLZA_API_KEY: 'mock-polza-key', POLZA_MODEL: 'openai/gpt-4o-mini' }
 const answer = (message: unknown, finish_reason = 'tool_calls') => Response.json({
   model, choices: [{ message, finish_reason }], usage: { prompt_tokens: 5, completion_tokens: 6 },
 })
@@ -52,6 +54,15 @@ test('only an explicit valid sports provider selects OpenRouter', () => {
   assert.equal(openrouter.warning, null)
   assert.equal(openrouter.planner?.provider, 'openrouter')
   assert.equal(openrouter.assistant.model, 'google/gemini-2.5-flash-lite')
+  const polza = healthAiConfiguration({ ...env, ...polzaEnv, HEALTH_POLZA_MODEL: 'openai/gpt-4.1-mini' }, fetcher)
+  assert.equal(polza.assistant.provider, 'polza')
+  assert.equal(polza.planner?.provider, 'polza')
+  assert.equal(polza.assistant.model, 'openai/gpt-4.1-mini')
+  const noPolzaKey = healthAiConfiguration({ ...env, ...polzaEnv, POLZA_API_KEY: '' }, fetcher)
+  assert.equal(noPolzaKey.planner, undefined)
+  assert.match(noPolzaKey.assistant.unavailable?.message ?? '', /Polza AI/)
+  assert.match(noPolzaKey.warning ?? '', /POLZA_API_KEY/)
+  assert.doesNotMatch(noPolzaKey.warning ?? '', /mock-key/)
 })
 
 test('Graphite uses OpenRouter for the coach tools and hands off a profile-scoped workout draft', async t => {
@@ -144,4 +155,67 @@ test('OpenRouter routing errors are safe and a failed tool request uses exactly 
   assert.doesNotMatch(response.body, /private provider details|not-used|mock-key/)
   assert.equal(sent, 1)
   assert.equal(health.store.aiUsage(), 1)
+})
+
+test('Polza AI uses only its own key for the coach and structured photo and keeps both drafts pending', async t => {
+  let sent = 0
+  const { app, health } = setup(t, async (url, init) => {
+    assert.equal(url, polzaEndpoint)
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer mock-polza-key')
+    assert.equal(init?.redirect, 'error')
+    const input = JSON.parse(String(init?.body))
+    assert.equal(input.model, polzaEnv.POLZA_MODEL)
+    assert.equal(input.provider, undefined)
+    switch (++sent) {
+      case 1: {
+        const schema = input.tools.find((item: { function: { name: string } }) => item.function.name === 'prepare_workout').function.parameters
+        assert.equal(schema.properties.workout.properties.entries.type, 'array')
+        assert.ok(schema.required.includes('workout'))
+        assert.doesNotMatch(JSON.stringify(schema), /"(?:\$schema|maxItems|minimum|pattern|maximum)":/)
+        return call('prepare_workout', { mode: 'record', date, targetMinutes: null,
+          workout: { name: 'Ходьба', location: 'home', entries: [{ exerciseId: 'walking', name: 'Ходьба',
+            kind: 'cardio', bodyweight: false, sets: [], minutes: 20, distanceKm: null }] },
+        })
+      }
+      case 2:
+        assert.doesNotMatch(JSON.stringify(input.messages), /data:image/)
+        return call('inspect_photo', { date, mode: 'dish', kind: 'lunch' })
+      case 3:
+        assert.equal(input.tools, undefined)
+        assert.match(input.messages[1].content[1].image_url.url, /^data:image\/webp;base64,/)
+        assert.doesNotMatch(JSON.stringify(input.response_format.json_schema.schema), /"(?:\$schema|maxItems|maximum)":/)
+        return answer({ content: JSON.stringify({ food: { name: 'Обед', components: [{ name: 'Рис', estimatedGrams: null, productId: null }],
+          label: null }, message: '', warnings: [], questions: [] }) }, 'stop')
+      default:
+        assert.fail('Unexpected Polza request')
+    }
+  }, polzaEnv)
+  const capabilities = (await app.inject('/api/sport/capabilities')).json<HealthCapabilities>()
+  assert.equal(capabilities.provider, 'polza')
+  assert.equal(capabilities.model, polzaEnv.POLZA_MODEL)
+  const workout = (await app.inject({ method: 'POST', url: '/api/orchestrator/ask?profileId=owner',
+    payload: { message: 'Запиши ходьбу как тренировку', mode: 'rules' } })).json<OrchestratorReply>()
+  assert.deepEqual(workout.steps.map(step => [step.domain, step.status]), [['health', 'ok']])
+  assert.equal(health.store.draft('owner', workout.drafts[0].id)?.kind, 'workouts')
+  const photo = 'data:image/png;base64,' + (await sharp({ create: { width: 4, height: 4, channels: 3, background: '#eee' } }).png().toBuffer()).toString('base64')
+  const meal = (await app.inject({ method: 'POST', url: '/api/sport/agent/chat?profileId=owner',
+    payload: { date, message: 'Что на фото?', photo } })).json<CoachReply>()
+  assert.equal(meal.draft?.kind, 'meals')
+  assert.equal(health.store.aiUsage(), 3)
+  assert.equal(sent, 3)
+  assert.deepEqual(health.store.list('owner', 'workouts'), [])
+  assert.deepEqual(health.store.list('owner', 'meals'), [])
+})
+
+test('the compact tool schema keeps strict server validation of Polza AI drafts', async t => {
+  const { app, health } = setup(t, async () => call('prepare_workout', { mode: 'record', date, targetMinutes: 181,
+    workout: { name: 'Ходьба', location: 'home', entries: [{ exerciseId: 'walking', name: 'Ходьба',
+      kind: 'cardio', bodyweight: false, sets: [], minutes: 20, distanceKm: null }] },
+  }), polzaEnv)
+  const response = await app.inject({ method: 'POST', url: '/api/sport/agent/chat?profileId=owner',
+    payload: { date, message: 'Запиши тренировку' } })
+  assert.equal(response.statusCode, 502)
+  assert.match(response.body, /Аргументы функции тренера не прошли проверку/)
+  assert.equal(health.store.aiUsage(), 1)
+  assert.deepEqual(health.store.list('owner', 'workouts'), [])
 })

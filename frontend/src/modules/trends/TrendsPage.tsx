@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { TrendCapabilities, TrendDomain, TrendMode, TrendReport, ResearchProgress, ResearchPlan, ToolTrace } from '../../../../shared/trends'
+import { aiProviderName } from '../../lib/aiProvider'
 import { getCapabilities, streamResearch, saveModuleContext } from './api'
 import './TrendsPage.css'
 import ResearchMemory from './ResearchMemory'
@@ -133,7 +134,7 @@ export default function TrendsPage() {
             <label>Период<select value={windowDays} onChange={(event) => setWindowDays(Number(event.target.value))}><option value={3}>3 дня</option><option value={7}>7 дней</option><option value={14}>14 дней</option><option value={30}>30 дней</option></select></label>
           </div>
           <div className="research-actions">
-            <div className="research-options"><label className="ai-toggle"><input type="checkbox" checked={useModuleContext} onChange={(event) => setUseModuleContext(event.target.checked)} /><span>Учитывать данные разделов</span></label><label className="ai-toggle"><input type="checkbox" checked={useWeb} disabled={mode !== 'live'} onChange={(event) => setUseWeb(event.target.checked)} /><span>Искать в интернете</span></label><label className="ai-toggle"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} /><span>Сохранить в память</span></label><label className="ai-toggle"><input type="checkbox" checked={enableAi && Boolean(capabilities?.agent?.configured)} disabled={!capabilities?.agent?.configured} onChange={(event) => setEnableAi(event.target.checked)} /><span>Агент с моделью</span><span className="form-caption">{capabilities?.ai.configured ? `${capabilities.ai.provider === 'runpod' ? 'Runpod' : capabilities.ai.provider === 'openrouter' ? 'OpenRouter' : 'Ollama'} настроен на сервере` : 'Без LLM: сценарий инструментов'}</span></label></div>
+            <div className="research-options"><label className="ai-toggle"><input type="checkbox" checked={useModuleContext} onChange={(event) => setUseModuleContext(event.target.checked)} /><span>Учитывать данные разделов</span></label><label className="ai-toggle"><input type="checkbox" checked={useWeb} disabled={mode !== 'live'} onChange={(event) => setUseWeb(event.target.checked)} /><span>Искать в интернете</span></label><label className="ai-toggle"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} /><span>Сохранить в память</span></label><label className="ai-toggle"><input type="checkbox" checked={enableAi && Boolean(capabilities?.agent?.configured)} disabled={!capabilities?.agent?.configured} onChange={(event) => setEnableAi(event.target.checked)} /><span>Агент с моделью</span><span className="form-caption">{capabilities?.ai.configured ? `${aiProviderName(capabilities.ai.provider) ?? 'Провайдер модели'} настроен на сервере` : 'Сценарий инструментов'}</span></label></div>
             <button className="primary-button" type="submit">{busy ? 'Исследуем…' : 'Запустить исследование'}<span aria-hidden="true">↗</span></button>
           </div>
         </fieldset>
@@ -157,7 +158,7 @@ export default function TrendsPage() {
             </div>
             {report.warnings.map((warning) => <p className="notice" key={warning}>{warning}</p>)}
             <AgentResults key={report.id} report={report} onFeedback={() => setRevision((value) => value + 1)} />
-            {report.analysis.status === 'ready' ? <section className="analysis-panel"><p className="eyebrow">AI-разбор · {report.analysis.provider}</p><p>{report.analysis.summary}</p></section> : null}
+            {report.analysis.status === 'ready' ? <section className="analysis-panel"><p className="eyebrow">{['AI-разбор', aiProviderName(report.analysis.provider)].filter(Boolean).join(' · ')}</p><p>{report.analysis.summary}</p></section> : null}
             {report.analysis.status === 'unavailable' ? <p className="notice error-notice">{report.analysis.error}</p> : null}
             {!report.trends.length ? <div className="module-empty"><h3 className="empty-heading">{report.webResults?.length ? 'Расчётный сигнал роста не подтверждён' : 'Подходящих материалов нет'}</h3><p className="empty-copy">{report.webResults?.length ? 'Обзор найденных материалов доступен ниже. Для роста нужна датированная выборка за два периода.' : 'Измените запрос, область или период.'}</p></div> : null}
             <div className="trend-grid">{report.trends.map((trend) => {

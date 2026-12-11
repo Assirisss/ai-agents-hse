@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import Markdown from 'react-markdown'
 import { wardrobeDisplayText } from '../../../../shared/wardrobe-display.mjs'
 import type { WardrobeAction, WardrobeAgentReply, WardrobeProduct, WardrobeAgentCapabilities, WardrobeAgentProgress, WardrobeChatMessage, WardrobeChatRequest } from '../../../../shared/wardrobe-agent'
+import { aiProviderName } from '../../lib/aiProvider'
 import { askStylist, conversationHistory, getStylistCapabilities, persistChat, readAgentSnapshot, readChat, traceLabels } from './agentClient'
 import { createChatAssets, type ChatAssets } from './chatAssets'
 import type { PendingChatPhoto } from './chatPhotos'
@@ -142,12 +143,13 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
   }
 
   const starters = ['Найди нейтральную вещь, которой не хватает в гардеробе', 'Найди подходящую куртку на весну']
+  const provider = capabilities?.configured ? aiProviderName(capabilities.provider) : null
   const lastTool = [...progress].reverse().find(step => step.phase === 'tool')
 
   return <aside className={`w-stylist ${open ? 'is-open' : ''}`} inert={!open} aria-hidden={!open} aria-label="Подбор вещей и фото">
     <div className="w-st-h">
       <span className="w-st-av">✦</span>
-      <div><div className="w-st-name">Подбор и фото</div><div className="w-st-ctx w-mono">{s.garments.length} вещей в гардеробе</div></div>
+      <div><div className="w-st-name">Подбор и фото</div><div className="w-st-ctx w-mono">{provider && `${provider} · `}{s.garments.length} вещей в гардеробе</div></div>
       <button className="w-icon-btn" aria-label="Новый диалог" title="Новый диалог" disabled={busy || !messages.length} onClick={() => { setMessages([]); setResults({}) }}><Icon name="undo" /></button>
       <button className="w-icon-btn" aria-label="Закрыть подбор" onClick={onClose}><Icon name="close" /></button>
     </div>
@@ -162,7 +164,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
         {message.receipts?.map(receipt => receipt.garmentId ? <button key={receipt.id} className="w-link" onClick={() => s.openItem(receipt.garmentId!)}>Открыть вещь →</button> : null)}
         {message.reply?.actions.map(action => <ActionCard key={action.id} action={action} assets={assets} result={message.results?.[action.id]?.message ?? results[action.id]} onApply={(photo, cutout) => void applyAction(action, photo, cutout)} />)}
         {message.reply?.sources.length ? <div className="w-sources">{message.reply.sources.filter(source => isSafeLink(source.url)).map(source => <a key={source.id} href={source.url} target="_blank" rel="noopener noreferrer">{source.sourceName}{source.publishedAt ? ` · ${new Date(source.publishedAt).toLocaleDateString('ru', { day: 'numeric', month: 'short' })}` : ''}</a>)}</div> : null}
-        {message.reply?.trace.length ? <details className="w-msg-trace"><summary className="w-mono">шаги стилиста · {message.reply.trace.length}</summary><div className="w-msg-steps">{message.reply.trace.map((step, index) => <span key={index} className={step.status === 'error' ? 'is-err' : ''} title={step.summary}>{traceLabels[step.tool] ?? step.tool}{step.tool === 'wardrobe_search' && step.status === 'ok' ? `: ${step.summary}` : ''}</span>)}</div></details> : null}
+        {message.reply?.trace.length ? <details className="w-msg-trace"><summary className="w-mono">{['шаги стилиста', aiProviderName(message.reply.provider), message.reply.trace.length].filter(Boolean).join(' · ')}</summary><div className="w-msg-steps">{message.reply.trace.map((step, index) => <span key={index} className={step.status === 'error' ? 'is-err' : ''} title={step.summary}>{traceLabels[step.tool] ?? step.tool}{step.tool === 'wardrobe_search' && step.status === 'ok' ? `: ${step.summary}` : ''}</span>)}</div></details> : null}
       </div>)}
       {busy ? <div className="w-msg w-msg--ai">
         <div className="w-msg-steps">{progress.filter(step => step.phase === 'tool' && step.status !== 'started').slice(-5).map((step, index) => <span key={index}>{traceLabels[step.tool!] ?? step.tool}</span>)}</div>

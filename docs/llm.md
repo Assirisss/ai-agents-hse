@@ -1,8 +1,26 @@
-# Общая LLM агентов · OpenRouter API
+# Модели Graphite
 
-С 2026-10-18 исследователь трендов и стилист используют внешний OpenRouter API. В закрытом `backend/.env` задан существующий `OPENROUTER_API_KEY`, общий `OPENROUTER_MODEL=openrouter/free`; исследователь использует переопределение `TREND_OPENROUTER_MODEL=nvidia/nemotron-3-super-120b-a12b:free`. Ключ остаётся на backend.
+## Polza AI на демостенде
 
-`RUNPOD_LLM_ENDPOINT_ID` очищен. Подготовленный LLM endpoint Runpod сохранён для будущего перехода, но отключён: `workers.min=0`, `workers.max=0`. BiRefNet использует отдельный endpoint и продолжает обрабатывать фото. Настройки ниже описывают сохранённое развёртывание Runpod.
+В закрытом файле окружения Compose или в `backend/.env` при запуске Node задайте:
+
+```dotenv
+LLM_PROVIDER=polza
+POLZA_API_KEY=
+POLZA_MODEL=openai/gpt-4o-mini
+WARDROBE_POLZA_VISION_MODEL=
+PLANNING_LLM=
+```
+
+Укажите значение `POLZA_API_KEY` из личного кабинета и перезапустите backend. Общий ассистент, исследователь, тренды, стилист и модель календаря используют `POLZA_MODEL`. Распознавание фото гардероба наследует этот ID, пока поле `WARDROBE_POLZA_VISION_MODEL` пустое. Для другой модели проверьте в каталоге поддержку инструментов для чатов, структурированного JSON для разбора свободного текста и изображений для распознавания фото. [Каталог Polza AI](https://polza.ai/models)
+
+Спорт и питание подключаются отдельно через `HEALTH_AI_PROVIDER=polza`. Для финансового текста и чеков укажите `https://polza.ai/api/v1` в `FINANCE_TEXT_URL` и `FINANCE_VISION_URL`, идентификаторы моделей в `FINANCE_TEXT_MODEL` и `FINANCE_VISION_MODEL` и ключ Polza в обеих переменных `FINANCE_*_API_KEY`. BiRefNet обрабатывает фон через отдельный endpoint Runpod.
+
+Backend отправляет запросы чата на `https://polza.ai/api/v1/chat/completions` с серверным ключом. Отчёт показывает количество токенов, а поле `costUsd` остаётся пустым для Polza. Фактическую сумму в рублях смотрите в личном кабинете провайдера. Для веб-поиска в режиме Polza используется SearXNG, а без него — Google News RSS. [Документация Chat Completions](https://github.com/polza-ai/docs/blob/main/gaidy/chat-completions.mdx)
+
+Если `LLM_PROVIDER` пуст, общий планировщик выбирает первый настроенный вариант в порядке Runpod → Polza AI → OpenRouter → Ollama. Календарь при пустых `LLM_PROVIDER` и `PLANNING_LLM` сначала использует настроенную локальную модель. `PLANNING_LLM=polza` или `PLANNING_LLM=openrouter` имеет приоритет над общим выбором в календаре. `PLANNING_LLM=off` оставляет разбор правилами. `LLM_PROVIDER=openrouter` явно выбирает OpenRouter для общей модели.
+
+Подготовленный LLM endpoint Runpod сейчас отключён (`workers.min=0`, `workers.max=0`). Ниже описано сохранённое развёртывание.
 
 ## Сохранённая модель Runpod
 
@@ -33,7 +51,7 @@ RUNPOD_LLM_MODEL=Qwen/Qwen3-4B-Instruct-2507
 
 `backend/src/llm/runpod.ts` реализует существующий интерфейс `ResearchPlanner`. Один настроенный экземпляр используется агентом трендов и стилистом гардероба. Данные/инструменты этих агентов остаются разделены; общая модель не получает общей истории автоматически.
 
-При заданном `RUNPOD_LLM_ENDPOINT_ID` Runpod имеет приоритет над OpenRouter/Ollama. Ошибка Runpod не переключает запрос на другой платный сервис. Чтобы явно вернуться к прежнему провайдеру, очистите ID и перезапустите backend.
+Для автоматического выбора Runpod оставьте `LLM_PROVIDER` пустым. Чтобы сменить общий провайдер, очистите `RUNPOD_LLM_ENDPOINT_ID` либо явно задайте `LLM_PROVIDER`, а затем перезапустите backend.
 
 Каждый ход создаёт ровно одну задачу `/run`, затем проверяет её через `/status/{id}`. Тело Runpod: `{input: {openai_route: "/v1/chat/completions", openai_input: {model, messages, tools, tool_choice, ...}}}`. Это [официальный контракт worker](https://github.com/runpod-workers/worker-vllm/blob/v2.29.0/src/handler.py). Он позволяет дождаться холодного старта без короткого лимита синхронного OpenAI-шлюза.
 

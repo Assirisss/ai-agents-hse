@@ -73,8 +73,9 @@ export function Composer(p: Props) {
   </form>
 }
 
-export function SettingsDrawer({ initial, profile, profileError, updated, close, save }: {
+export function SettingsDrawer({ initial, profile, profileError, provider, updated, close, save }: {
   initial: Settings; profile?: TrendProfile; profileError?: string
+  provider: string | null
   updated: (profile: TrendProfile) => void; close: () => void; save: (s: Settings) => void
 }) {
   const [draft, setDraft] = useState(initial)
@@ -112,7 +113,9 @@ export function SettingsDrawer({ initial, profile, profileError, updated, close,
         onChange={e => setDraft({ ...draft, saveToKnowledge: e.target.value as Settings['saveToKnowledge'] })}>
         <option value="auto">Автоматически</option><option value="ask">Спрашивать</option><option value="off">Выключено</option>
       </select></label>
-      <label className="rs-option rs-privacy"><span>Разрешить отправку личных данных во внешнюю модель<small>Включает выдержки из источников профиля. Сам вопрос может передаваться модели всегда.</small></span>
+      <label className="rs-option rs-privacy"><span>Разрешить отправку личных данных во внешнюю модель<small>
+        Включает выдержки из источников профиля. Сам вопрос может передаваться модели{provider && ` через ${provider}`} при любой настройке.
+      </small></span>
         <input type="checkbox" role="switch" checked={draft.allowPrivateToModel} onChange={e => setDraft({ ...draft, allowPrivateToModel: e.target.checked })}/></label>
       {error && <RequestError message={error}/>}
       <button className="rs-primary" disabled={busy}>{busy ? 'Сохранение…' : 'Сохранить'}</button>

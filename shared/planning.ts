@@ -243,7 +243,7 @@ export type TelegramLink = { code: string; url: string | null; expiresAt: string
 export type GoogleConfig = { configured: boolean; clientIdPreview: string | null; redirectUri: string }
 
 export type PlanningCapabilities = {
-  ai: { configured: boolean; provider: 'ollama' | 'openrouter' | null; model: string | null }
+  ai: { configured: boolean; provider: 'ollama' | 'openrouter' | 'polza' | null; model: string | null }
   google: GoogleConfig
   telegram: TelegramStatus
   timeZones: string[]

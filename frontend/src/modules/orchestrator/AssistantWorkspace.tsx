@@ -4,6 +4,7 @@ import { askLimits, insightExpired } from '../../../../shared/orchestrator-displ
 import Sidebar, { type SectionId } from '../../components/Sidebar'
 import type { SectionDestination } from '../../sectionRoute'
 import { healthApi } from '../health/api'
+import { healthDataRecipient } from '../health/format'
 import { errorText, insightFeedback } from './api'
 import { AssistantContext } from './assistantContext'
 import Conversation from './Conversation'
@@ -27,20 +28,20 @@ export default function AssistantWorkspace({ active, onSelect, onOpenSection, ch
   const [input, setInput] = useState('')
   const [feedbackError, setFeedbackError] = useState('')
   const [draftBusy, setDraftBusy] = useState(false)
-  const [healthUsesOpenRouter, setHealthUsesOpenRouter] = useState(false)
+  const [healthRecipient, setHealthRecipient] = useState<string | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const submittingDraft = useRef(false)
   const chat = useConversation()
   const summary = useBriefing(0, today || open)
   const { briefing, refresh } = summary
-  const healthNotice = healthUsesOpenRouter
-    ? 'Если для ответа о спорте или питании понадобится модель, Graphite передаст вопрос и нужные данные дневника в OpenRouter.'
+  const healthNotice = healthRecipient
+    ? `Если для ответа о спорте или питании понадобится модель, Graphite передаст вопрос и нужные данные дневника в ${healthRecipient}.`
     : undefined
 
   useEffect(() => {
     const controller = new AbortController()
     void healthApi.capabilities(controller.signal).then(capabilities => {
-      if (!controller.signal.aborted) setHealthUsesOpenRouter(capabilities.ai && capabilities.provider === 'openrouter')
+      if (!controller.signal.aborted) setHealthRecipient(capabilities.ai ? healthDataRecipient(capabilities.provider) : null)
     }).catch(() => undefined)
     return () => controller.abort()
   }, [])

@@ -2,6 +2,7 @@ import { memo, type RefObject, useLayoutEffect, useRef } from 'react'
 import Markdown from 'react-markdown'
 import type { Briefing, OrchestratorDomain, TurnTrace } from '../../../../shared/orchestrator'
 import type { WardrobeProduct } from '../../../../shared/wardrobe-agent'
+import { aiProviderName } from '../../lib/aiProvider'
 import type { SectionDestination } from '../../sectionRoute'
 import { askLimits, insightExpired, shortStepSummary } from '../../../../shared/orchestrator-display.mjs'
 import { Icon } from '../research/icons'
@@ -52,6 +53,7 @@ function Timeline({ steps, active }: { steps: ProgressStep[]; active: boolean })
 }
 
 function TraceDetails({ trace }: { trace: TurnTrace }) {
+  const model = [aiProviderName(trace.coordinatorProvider), trace.coordinatorModel].filter(Boolean).join(' · ')
   const usage = (data: TurnTrace['coordinator']) => {
     const value = (n: number | null) => n ?? 'нет данных'
     return `вызовы — ${value(data.modelCalls)}, токены вход / выход — ${value(data.promptTokens)} / ${value(data.completionTokens)}, USD — ${value(data.costUsd)}`
@@ -59,7 +61,7 @@ function TraceDetails({ trace }: { trace: TurnTrace }) {
   return <details className="or-evidence"><summary>Детали</summary>
     <p>Запуск {trace.runId} · {trace.durationMs} мс · {routes[trace.route]}</p>
     <p>Всего · {usage(trace.usage ?? trace.coordinator)}</p>
-    <p>Координатор · {trace.coordinatorModel ?? 'модель не указана'} · {usage(trace.coordinator)}</p>
+    <p>Координатор · {model || 'модель не указана'} · {usage(trace.coordinator)}</p>
     {trace.steps.map((step, i) => <p key={i}>{step.domain === 'orchestrator' ? 'Graphite' : domainNames[step.domain]} · {step.tool} · {stepStatus[step.status]} · {step.durationMs} мс · {step.usage ? usage(step.usage) : 'расход модели неизвестен'}</p>)}
     {trace.fallbackReason && <p>{trace.fallbackReason}</p>}
   </details>
@@ -170,7 +172,7 @@ export default function Conversation({
               {turn.reply.trace && <TraceDetails trace={turn.reply.trace} />}
               {turn.reply.insights.length > 0 && <Insights insights={turn.reply.insights} briefing={briefing} onAction={onAction} onFeedback={onFeedback} busy={!!pending || insightBusy}/>}
               {turn.reply.notes.map((note, i) => <p className="or-note" key={i}>{note}</p>)}
-              <small className="or-route">{routes[turn.reply.route]}{turn.reply.model && ' · ' + turn.reply.model}</small>
+              <small className="or-route">{[routes[turn.reply.route], aiProviderName(turn.reply.trace?.coordinatorProvider), turn.reply.model].filter(Boolean).join(' · ')}</small>
             </> : turn.error ? <p className="or-error" role="alert">{turn.error}</p>
               : <p className="or-note">{active ? 'Готовлю ответ…' : 'Запрос остановлен.'}</p>}
           </div>

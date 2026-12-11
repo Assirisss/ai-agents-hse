@@ -59,7 +59,12 @@ export class DraftExtractor {
 
   private async segment(text: string, context: ParseContext, signal: AbortSignal) {
     const today = localDate(context.now, context.timeZone)
-    const raw = await this.model!.complete(systemPrompt, JSON.stringify({ today: `${humanDate(today)} ${parseDateKey(today).year}`, message: text }), z.toJSONSchema(modelExtractionSchema, { io: 'input' }) as Record<string, unknown>, signal)
+    // Strict OpenAI schemas require all properties and reject default keywords.
+    // Empty strings still represent fields the model could not infer.
+    const schema = this.model!.provider === 'polza'
+      ? z.toJSONSchema(modelExtractionSchema, { override: ({ jsonSchema }) => { delete jsonSchema.default } })
+      : z.toJSONSchema(modelExtractionSchema, { io: 'input' })
+    const raw = await this.model!.complete(systemPrompt, JSON.stringify({ today: `${humanDate(today)} ${parseDateKey(today).year}`, message: text }), schema, signal)
     return modelExtractionSchema.parse(raw)
   }
 }

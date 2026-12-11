@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { CoachDraft, CoachReply, CoachStep } from '../../../../shared/health-agent'
 import type { HealthCapabilities, HealthState, Workout } from '../../../../shared/health'
+import { aiProviderName } from '../../lib/aiProvider'
 import { workspaceProfile } from '../../lib/profile'
 import { chatWithCoach, healthApi } from './api'
 import { FoodReview, WorkoutReview } from './AssistantReview'
 import MealEditor, { type MealEditorSeed } from './MealEditor'
 import WorkoutEditor from './WorkoutEditor'
 import { Icon, NutritionCards } from './ui'
-import { errorMessage } from './format'
+import { errorMessage, healthDataRecipient } from './format'
 
 type Turn = { message: string; reply: CoachReply }
 const historyKey = () => 'sport.coach.v1.' + workspaceProfile()
@@ -143,7 +144,8 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
   }
 
   const exhausted = capabilities && capabilities.monthlyRequests.used >= capabilities.monthlyRequests.limit
-  const provider = capabilities?.provider === 'openrouter' ? 'OpenRouter' : capabilities?.provider === 'runpod' ? 'Runpod' : null
+  const provider = aiProviderName(capabilities?.provider)
+  const recipient = healthDataRecipient(capabilities?.provider)
   return <>
     <dialog ref={dialog} className="sp-coach" aria-labelledby="sp-coach-title" onCancel={event => { event.preventDefault(); onClose() }}>
       <header className="sp-coach-header"><h2 id="sp-coach-title"><Icon name="sparkles" /> {draftId ? 'Проверка черновика' : 'Разбор фото еды'}</h2><div className="sp-inline">
@@ -169,15 +171,15 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
       <form className="sp-coach-form" onSubmit={send}>
         {error && <p role="alert" className="sp-error">{error}</p>}
         {provider && <p className="sp-hint">Модель через {provider}{capabilities?.model && ' · ' + capabilities.model}</p>}
-        {capabilities?.provider === 'openrouter' && <p className="sp-hint" id="sp-photo-provider-note">
-          При разборе фото и уточнения передаются в OpenRouter.
+        {recipient && <p className="sp-hint" id="sp-photo-provider-note">
+          При разборе фото и уточнения передаются в {recipient}.
         </p>}
         {capabilities?.ai === false && <p className="sp-hint">{capabilities.aiUnavailable?.message}</p>}
         {capabilities?.ai && exhausted && <p className="sp-hint">Месячный лимит запросов исчерпан.</p>}
         {!capabilities && <button type="button" className="sp-text" onClick={() => void healthApi.capabilities().then(value => { setCapabilities(value); setError('') }).catch(cause => setError(errorMessage(cause)))}>Проверить подключение</button>}
         {photo && <div className="sp-inline"><img className="sp-coach-thumb" src={photo} alt="Приложенное фото" /><button type="button" disabled={busy} onClick={() => setPhoto('')} className="sp-text">Убрать фото</button></div>}
         <textarea ref={input} rows={2} maxLength={4000} value={message} readOnly={busy} onChange={event => setMessage(event.target.value)}
-          aria-label="Уточнение к фото" aria-describedby={capabilities?.provider === 'openrouter' ? 'sp-photo-provider-note' : undefined}
+          aria-label="Уточнение к фото" aria-describedby={recipient ? 'sp-photo-provider-note' : undefined}
           placeholder="Состав или примерный вес…" onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
           }} />

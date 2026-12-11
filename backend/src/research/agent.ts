@@ -111,9 +111,9 @@ export async function runResearch(request: Request, connectors: SourceConnector[
   async function decide(stage: string, context: unknown, tools: ToolDefinition[]) {
     const session = planner
     if (!session || metrics.modelCalls >= budget.model) throw new Error('Бюджет модели исчерпан. Завершите по собранным фрагментам.')
-    // Leave room for a checked finish. A Runpod turn submits a queued job and
-    // replaying the submission on ambiguous transport failures could duplicate it.
-    const maxRetries = session.provider === 'runpod' ? 0 : Math.min(1, budget.model - metrics.modelCalls - (stage === 'finish' ? 1 : 3))
+    // Leave room for a checked finish. Keep paid submissions single-attempt on ambiguous transport failures.
+    const singleAttempt = session.provider === 'runpod' || session.provider === 'polza'
+    const maxRetries = singleAttempt ? 0 : Math.min(1, budget.model - metrics.modelCalls - (stage === 'finish' ? 1 : 3))
     let received = false
     return retryTransient(async () => {
       const start = performance.now()
@@ -129,7 +129,7 @@ export async function runResearch(request: Request, connectors: SourceConnector[
           { role: 'user', content: JSON.stringify(context) },
         ], tools, signal), signal)
         received = true
-        metrics.modelCostUsd = (metrics.modelCostUsd || 0) + (decision.usage?.costUsd || 0)
+        if (decision.usage?.costUsd != null) metrics.modelCostUsd = (metrics.modelCostUsd ?? 0) + decision.usage.costUsd
         usage = decision.usage
         metrics.promptTokens += usage?.promptTokens || 0
         metrics.completionTokens += usage?.completionTokens || 0

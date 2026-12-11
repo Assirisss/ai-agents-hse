@@ -42,5 +42,5 @@ export type HealthAiReply = { status: 'unavailable'; message: string; operation:
   status: 'completed'; model: string; promptTokens: number | null; completionTokens: number | null; executionMs: number | null; delayMs: number | null
 })
 export type HealthAiUnavailable = { code: 'not-configured' | 'invalid-configuration'; message: string }
-export type HealthAiProvider = 'runpod' | 'openrouter'
+export type HealthAiProvider = 'runpod' | 'openrouter' | 'polza'
 export type HealthCapabilities = { ai: boolean; photoAttachments: true; provider: HealthAiProvider | null; model: string | null; monthlyRequests: { used: number; limit: number }; aiUnavailable: HealthAiUnavailable | null }

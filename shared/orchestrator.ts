@@ -131,6 +131,7 @@ export type ModelUsage = { modelCalls: number | null; promptTokens: number | nul
 export type TurnTrace = {
   runId: string
   route: 'rules' | 'agent' | 'fallback'
+  coordinatorProvider?: string | null
   coordinatorModel: string | null
   usage: ModelUsage
   coordinator: ModelUsage

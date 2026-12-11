@@ -31,7 +31,7 @@ async function mockApi(page: Page, legacy = false) {
     const body = req.postData() ? req.postDataJSON() : null
     const json = (value: unknown) => route.fulfill({ json: value })
     const missing = () => route.fulfill({ status: 404, json: { error: 'Маршрут отсутствует' } })
-    if (path === '/capabilities') return json({ sources: ['knowledge', 'memory', 'web', 'graph', 'rss'] })
+    if (path === '/capabilities') return json({ sources: ['knowledge', 'memory', 'web', 'graph', 'rss'], planner: 'polza' })
     if (path.startsWith('/api/') && !path.startsWith('/api/trends/profiles/')) return missing()
     calls.push({ path, body, profile: body?.profileId ?? url.searchParams.get('profileId'), method })
     if (path === '/profile' || path === '/api/trends/profiles/demo') {
@@ -155,6 +155,7 @@ test('Мобильная версия, тренды, резервные марш
   await expect(page.getByRole('button', { name: /^Источники ·/ })).toBeVisible()
   await shot(page, 'research-mobile-390')
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Настройки' })).toContainText('модели через Polza AI при любой настройке')
   await page.getByLabel('Интересы профиля').fill('Проектное обучение')
   await page.getByLabel('Область').selectOption('planning')
   await page.getByRole('button', { name: 'Сохранить' }).click()
@@ -236,7 +237,7 @@ test('Удаление локально при наличии списка ис�
   await expect(page.getByRole('heading', { name: /Что исследуем сегодня/ })).toBeVisible()
   await expect(page.getByRole('status').filter({ hasText: 'Скрыто только на этом устройстве' })).toBeVisible()
   const loaded = page.waitForResponse(response => response.url().includes('/api/research/history?'))
-  await page.reload()
+  await page.reload({ waitUntil: 'domcontentloaded' })
   await loaded
   await expect(page.locator('.rs-recent')).toContainText('Здесь появятся ваши исследования')
   await expect(page.locator('.rs-recent > button')).toHaveCount(0)

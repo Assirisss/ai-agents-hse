@@ -3,9 +3,10 @@ import type { CoachDraft, CoachReply, CoachStep } from '../../../shared/health-a
 import { normalizeAiWorkoutEntry } from '../../../shared/health-ai-workout.mjs'
 import { mealNutrition, shiftDate } from '../../../shared/health-math.mjs'
 import type { ResearchService } from '../research/service.js'
-import { coachTools, coachRequestSchema, parseCoachCall } from './coach-schema.js'
+import { chatGateway } from '../llm/gateway.js'
+import { coachTools, compactCoachTools, coachRequestSchema, parseCoachCall } from './coach-schema.js'
 import { dayText } from './diary-question.js'
-import { openRouterHealthError } from './openrouter.js'
+import { healthChatError } from './chat-completion.js'
 import { progressExplanation } from './progress.js'
 import { HealthError } from './schema.js'
 import type { AgentMessage, ResearchPlanner } from '../trends/planner.js'
@@ -42,6 +43,8 @@ export class HealthCoach {
       usage: { modelCalls: 0, promptTokens: 0, completionTokens: 0, costUsd: null } }
     const planner = this.planner
     if (!planner) return { ...result, status: 'unavailable', text: this.service.assistant.unavailable?.message ?? 'Тренер ещё не подключён. Ручной дневник работает.' }
+    const gateway = planner.provider === 'openrouter' || planner.provider === 'polza' ? planner.provider : undefined
+    const tools = gateway ? compactCoachTools : coachTools
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(325_000)])
     return this.service.withAi(deadline, async (active, reserve) => {
       const { store } = this.service
@@ -86,7 +89,7 @@ export class HealthCoach {
       ]
       for (let turn = 0; turn < 4; turn++) {
         step('model', 'Тренер выбирает следующий шаг')
-        const available = coachTools.filter(({ name }) => {
+        const available = tools.filter(({ name }) => {
           if (turn === 3 && !['prepare_workout', 'prepare_meal', 'finish'].includes(name)) return false
           if (name === 'research') return publicSearch
           if (name === 'inspect_photo') return Boolean(request.photo)
@@ -96,15 +99,15 @@ export class HealthCoach {
         const response = await planner.next(messages, available, active).catch(error => {
           active.throwIfAborted()
           if (error instanceof HealthError) throw error
-          if (planner.provider === 'openrouter') throw openRouterHealthError(error)
+          if (gateway) throw healthChatError(error, gateway)
           throw new HealthError(error instanceof ModelError ? error.message : 'Не удалось получить ответ спортивной модели.', 503)
         })
         active.throwIfAborted()
         addUsage(response.usage ?? { promptTokens: null, completionTokens: null })
         const [call] = response.calls
         if (response.calls.length !== 1 || !call?.id || !available.some(tool => tool.name === call.name)) {
-          throw new HealthError(planner.provider === 'openrouter'
-            ? 'Модель OpenRouter не вернула один допустимый вызов функции. Проверьте поддержку инструментов у HEALTH_OPENROUTER_MODEL.'
+          throw new HealthError(gateway
+            ? `Модель ${chatGateway(gateway).label} не вернула один допустимый вызов функции. Проверьте, поддерживает ли модель вызов инструментов.`
             : 'Тренер не вернул один допустимый вызов функции. Проверьте поддержку инструментов на спортивном endpoint.', 502)
         }
         let action: ReturnType<typeof parseCoachCall>

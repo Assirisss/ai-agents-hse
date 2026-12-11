@@ -6,6 +6,7 @@ import { readLimitedText } from '../../trends/http.js'
 import { canonicalUrl, plainText } from '../../trends/ranking.js'
 import { PublicSearch, type SearchObserver, type SearchOptions, type WebResearch } from '../../trends/web.js'
 import { retryTransient } from '../retry.js'
+import { gatewayFromEnvironment } from '../../llm/gateway.js'
 
 const defaultModel = 'mistralai/mistral-nemo'
 const citation = z.object({ type: z.literal('url_citation'), url_citation: z.object({
@@ -93,7 +94,8 @@ export class OpenRouterWebSearch implements WebResearch {
 }
 
 export function researchWebFromEnvironment(env: NodeJS.ProcessEnv, db: DatabaseSync, web = new PublicSearch(undefined, env.TREND_SEARXNG_URL || undefined)): WebResearch {
-  const key = env.OPENROUTER_API_KEY?.trim()
+  const { provider, apiKey: key } = gatewayFromEnvironment(env)
+  if (provider !== 'openrouter') return web
   if (web.provider === 'searxng' || !key || env.RESEARCH_WEB_SEARCH?.trim().toLowerCase() === 'off') return web
   return new OpenRouterWebSearch(key, db, web, env.RESEARCH_WEB_MODEL?.trim() || defaultModel,
     Number(env.RESEARCH_WEB_DAILY_LIMIT?.trim() || 150))

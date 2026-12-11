@@ -96,7 +96,7 @@ export class OrchestratorService extends BriefingService {
     }
     const routedMessage = contextualRequest?.message ?? message
     const acknowledgment = /^(?:да|давай|ага|ок(?:ей)?|хорошо|нет|согласен|согласна|yes|no|ok(?:ay)?)[.?!]*$/iu.test(message)
-    const trace: TurnTrace = { runId: randomUUID(), route: 'rules', coordinatorModel: null, fallbackReason: null,
+    const trace: TurnTrace = { runId: randomUUID(), route: 'rules', coordinatorProvider: null, coordinatorModel: null, fallbackReason: null,
       usage: emptyUsage(), coordinator: emptyUsage(), steps: [], durationMs: 0 }
     const reply: OrchestratorReply = { id: trace.runId, message, route: 'rules', answer: '', modelSafeAnswer: '', notes: [],
       steps: [], drafts: [], insights: [], trace, model: null, createdAt: now.toISOString() }
@@ -183,6 +183,7 @@ export class OrchestratorService extends BriefingService {
             signal.throwIfAborted()
             const finishOnly = turn === maxTurns - 1 || results.length >= maxDelegations || Date.now() >= workUntil
             const offered = finishOnly ? tools.filter(t => t.name === 'finish') : tools
+            trace.coordinatorProvider = planner.provider ?? null
             const output = await measureCall(trace.coordinator, () => within(planner.next(messages, offered, signal), signal))
             reply.model = output.model ?? reply.model
             if (!output.calls.length) throw new OrchestratorError('Модель не выбрала инструмент.')

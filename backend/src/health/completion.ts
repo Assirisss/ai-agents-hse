@@ -13,6 +13,18 @@ export const completionEnvelope = z.object({
   usage: z.object({ prompt_tokens: z.number().int().nonnegative(), completion_tokens: z.number().int().nonnegative() }).optional(),
 })
 
+/** Keep the wire schema within model limits. The original Zod schema still validates every reply. */
+export function compactHealthSchema(schema: z.ZodType) {
+  const output = z.toJSONSchema(schema, {
+    override: ({ jsonSchema }) => {
+      for (const key of ['minItems', 'maxItems', 'minLength', 'maxLength', 'minimum', 'maximum',
+        'exclusiveMinimum', 'exclusiveMaximum', 'pattern', 'format']) delete jsonSchema[key]
+    },
+  })
+  delete output.$schema
+  return output
+}
+
 export function completionRequest(input: CompletionInput, model: string) {
   const content = input.image ? [{ type: 'text', text: input.text }, { type: 'image_url', image_url: { url: input.image } }] : input.text
   return {

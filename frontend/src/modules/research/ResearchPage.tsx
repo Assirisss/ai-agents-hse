@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ResearchDepth, ResearchHistoryItem, ResearchMode, ResearchProgressEvent, ResearchRequest, ResearchResult, SourceSelection } from '../../../../shared/research'
 import type { TrendProfile } from '../../../../shared/trends'
+import { aiProviderName } from '../../lib/aiProvider'
 import { availableSource, cacheHistory, deleteResult, errorMessage, history, HttpError, interestProfile, snapshot, streamResearch, resultPath, type Capabilities } from './api'
 import { Composer, QuestionInput, SendButton, SettingsDrawer } from './Composer'
 import { RequestError } from './Controls'
@@ -74,6 +75,7 @@ export default function ResearchPage() {
   const fileInput = useRef<HTMLInputElement>(null)
   const latest = useRef<HTMLDivElement>(null)
   const sources = selected.filter(id => availableSource(id, capabilities.data))
+  const provider = aiProviderName(capabilities.data?.planner)
   const lastTurn = turns.findLast(t => t.result)
   const lastResult = lastTurn?.result
   const followPrivacy = Boolean(lastTurn?.query.allowPrivateToModel && settings.allowPrivateToModel)
@@ -254,12 +256,12 @@ export default function ResearchPage() {
     {sheet === 'settings' && thread && lastTurn && <Drawer title="Настройки уточнения" close={() => setSheet(undefined)}>
       <div className="rs-stack"><div><h3>Область исследования</h3><p className="rs-note">
         {lastTurn.query.domain ? domainNames[lastTurn.query.domain] : 'Область исходного исследования'} · {lastTurn.query.sources?.map(s => sourceNames[s]).join(', ') || 'Источники исходного исследования'}
-      </p></div><label className="rs-option rs-privacy"><span>Передавать личные выдержки модели<small>
+      </p></div><label className="rs-option rs-privacy"><span>Передавать личные выдержки модели{provider && ` через ${provider}`}<small>
         {lastTurn.query.allowPrivateToModel ? 'Разрешено в исходном исследовании. Вы можете сузить доступ для уточнения.' : 'Исходное исследование ограничивает передачу личных выдержек.'}
       </small></span><input type="checkbox" role="switch" disabled={!lastTurn.query.allowPrivateToModel} checked={followPrivacy}
         onChange={e => applySettings({ ...settings, allowPrivateToModel: e.target.checked })}/></label></div>
     </Drawer>}
-    {sheet === 'settings' && !thread && <SettingsDrawer initial={settings} profile={profile} profileError={profileError}
+    {sheet === 'settings' && !thread && <SettingsDrawer initial={settings} profile={profile} profileError={profileError} provider={provider}
       updated={setProfile} save={applySettings} close={() => setSheet(undefined)}/>}
   </div>
 }

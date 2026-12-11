@@ -1,7 +1,8 @@
 import { StructuredHealthAssistant, UnavailableHealthAssistant, type HealthAssistant } from './ai.js'
+import { chatGateway, POLZA_DEFAULT_MODEL } from '../llm/gateway.js'
 import { RunpodPlanner } from '../llm/runpod.js'
-import { OpenRouterPlanner, type ResearchPlanner } from '../trends/planner.js'
-import { HEALTH_OPENROUTER_DEFAULT_MODEL, HealthOpenRouterCompletion } from './openrouter.js'
+import { GatewayPlanner, type ResearchPlanner } from '../trends/planner.js'
+import { HealthChatCompletion } from './chat-completion.js'
 import { HEALTH_MODEL, HealthRunpodCompletion } from './runpod.js'
 
 type HealthAiConfiguration = { assistant: HealthAssistant; monthlyLimit: number; planner?: ResearchPlanner; warning: string | null }
@@ -14,28 +15,31 @@ export function healthAiConfiguration(env: NodeJS.ProcessEnv = process.env, fetc
   const provider = env.HEALTH_AI_PROVIDER?.trim() || 'runpod'
   const endpoint = env.HEALTH_RUNPOD_ENDPOINT_ID?.trim()
   const runpodKey = env.HEALTH_RUNPOD_API_KEY?.trim() || env.RUNPOD_API_KEY?.trim()
-  const openRouterKey = env.OPENROUTER_API_KEY?.trim()
+  const gateway = provider === 'openrouter' || provider === 'polza' ? chatGateway(provider) : undefined
+  const gatewayKey = gateway ? env[gateway.keyVariable]?.trim() : undefined
   const invalid: string[] = []
   if (!validLimit) invalid.push('HEALTH_AI_MONTHLY_REQUEST_LIMIT: требуется целое число от 0 до 10000')
-  if (provider === 'openrouter') {
-    if (!openRouterKey) invalid.push('OPENROUTER_API_KEY: ключ не задан')
+  if (gateway) {
+    if (!gatewayKey) invalid.push(`${gateway.keyVariable}: ключ не задан`)
   } else if (provider === 'runpod') {
     if (endpoint && !/^[A-Za-z0-9_-]{1,80}$/.test(endpoint)) invalid.push('HEALTH_RUNPOD_ENDPOINT_ID: неверный формат')
     if (endpoint && !runpodKey) invalid.push('HEALTH_RUNPOD_API_KEY / RUNPOD_API_KEY: ключ не задан')
-  } else invalid.push('HEALTH_AI_PROVIDER: укажите runpod или openrouter')
+  } else invalid.push('HEALTH_AI_PROVIDER: укажите runpod, openrouter или polza')
   if (invalid.length) return {
-    assistant: new UnavailableHealthAssistant({ code: 'invalid-configuration', message: provider === 'openrouter'
-      ? 'Тренер недоступен из-за ошибки настройки OpenRouter. Ручной дневник работает. Проверьте настройки сервера и перезапустите его.'
+    assistant: new UnavailableHealthAssistant({ code: 'invalid-configuration', message: gateway
+      ? `Тренер недоступен из-за ошибки настройки ${gateway.label}. Ручной дневник работает. Проверьте настройки сервера и перезапустите его.`
       : 'Тренер недоступен из-за ошибки настройки подключения. Ручной дневник работает. Проверьте настройки сервера и перезапустите его.' }),
     monthlyLimit,
     // Only fixed field names and reasons, never values or exception bodies.
     warning: `Спортивный AI отключён. ${invalid.join('; ')}`,
   }
-  if (provider === 'openrouter' && openRouterKey) {
-    const model = env.HEALTH_OPENROUTER_MODEL?.trim() || HEALTH_OPENROUTER_DEFAULT_MODEL
+  if ((provider === 'openrouter' || provider === 'polza') && gatewayKey) {
+    const model = provider === 'polza'
+      ? env.HEALTH_POLZA_MODEL?.trim() || env.POLZA_MODEL?.trim() || POLZA_DEFAULT_MODEL
+      : env.HEALTH_OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash-lite'
     return {
-      assistant: new StructuredHealthAssistant(new HealthOpenRouterCompletion(openRouterKey, model, fetcher), 'openrouter'),
-      planner: new OpenRouterPlanner(openRouterKey, model, fetcher, { requireToolCall: true }),
+      assistant: new StructuredHealthAssistant(new HealthChatCompletion(provider, gatewayKey, model, fetcher), provider),
+      planner: new GatewayPlanner(gatewayKey, model, fetcher, { gateway: provider, requireToolCall: true }),
       monthlyLimit,
       warning: null,
     }

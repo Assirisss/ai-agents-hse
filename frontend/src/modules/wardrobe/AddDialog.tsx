@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
+import { aiProviderName } from '../../lib/aiProvider'
 import { fetchSecondBrain, importSecondBrain } from './data'
 import { inspectChatPhoto } from './chatPhotos'
 import { originalPhotoProcessor, PHOTO_ACCEPT, removePhotoBackground } from './photoProcessor'
@@ -16,7 +17,7 @@ export default function AddDialog({ purchase, onClose }: { purchase?: WishlistIt
   const s = useWardrobe()
   const [rows, setRows] = useState<Row[]>([])
   const [over, setOver] = useState(false)
-  const [abilities, setAbilities] = useState<{ cutout: boolean; vision: boolean } | null>(null)
+  const [abilities, setAbilities] = useState<{ cutout: boolean; vision: boolean; visionProvider: string | null } | null>(null)
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -31,7 +32,11 @@ export default function AddDialog({ purchase, onClose }: { purchase?: WishlistIt
     Promise.all([
       fetch('/api/wardrobe/photos/capabilities', { signal }).then(response => response.json()).catch(() => ({ configured: false })),
       fetch('/api/wardrobe/agent/capabilities', { signal }).then(response => response.json()).catch(() => ({ vision: { configured: false } })),
-    ]).then(([photos, agent]) => setAbilities({ cutout: !!photos?.configured, vision: !!agent?.vision?.configured }))
+    ]).then(([photos, agent]) => setAbilities({
+      cutout: !!photos?.configured,
+      vision: !!agent?.vision?.configured,
+      visionProvider: agent?.vision?.configured ? aiProviderName(agent.vision.provider) : null,
+    }))
     return () => current.abort()
   }, [])
 
@@ -126,7 +131,7 @@ export default function AddDialog({ purchase, onClose }: { purchase?: WishlistIt
         <h3 className="w-display w-display--md">{purchase ? 'Сфотографируй покупку' : 'Перетащи фото вещей'}</h3>
         <p>{purchase ? 'Одно фото: фон уберётся, вещь сразу попадёт в гардероб.' : 'Можно сразу несколько, до 12. Фон уберётся, стилист распознает вещь, цвет и сезон.'}</p>
         <div className="w-add-drop-actions"><button className="w-btn w-btn-primary" disabled={!abilities} onClick={() => input.current?.click()}><Icon name="upload" />Выбрать фото</button></div>
-        <p className="w-mono w-faint">{abilities ? `${abilities.cutout ? 'Удаление фона включено' : 'Удаление фона не подключено'} · ${abilities.vision ? 'распознавание включено' : 'распознавание не подключено'}` : 'Проверяю сервисы…'}</p>
+        <p className="w-mono w-faint">{abilities ? `${abilities.cutout ? 'Удаление фона включено' : 'Удаление фона не подключено'} · ${abilities.vision ? 'распознавание включено' : 'распознавание не подключено'}${abilities.visionProvider ? ` (${abilities.visionProvider})` : ''}` : 'Проверяю сервисы…'}</p>
         {!purchase && s.secondBrain.configured && s.secondBrain.available ? <div className="w-import">
           <div><b>SecondBrain</b><span className="w-faint">{s.secondBrain.available} {plural(s.secondBrain.available, 'вещь', 'вещи', 'вещей')} с готовыми фото без фона</span></div>
           {importing ? <div className="w-import-bar"><span style={{ width: `${importing.total ? importing.done / importing.total * 100 : 0}%` }} /><em className="w-mono">{importing.done} / {importing.total}</em></div>

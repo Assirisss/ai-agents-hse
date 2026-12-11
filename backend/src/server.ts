@@ -17,11 +17,11 @@ import { resolve } from 'node:path'
 import { TrendMemory } from './trends/memory.js'
 import { researchWebFromEnvironment } from './research/connectors/openrouter-search.js'
 import { PublicSearch } from './trends/web.js'
-import { OllamaPlanner, OpenRouterPlanner } from './trends/planner.js'
+import { OllamaPlanner } from './trends/planner.js'
 import { FeedCollector } from './trends/collector.js'
 import { OllamaAnalyzer } from './trends/analyzer.js'
 import { TrendResearchService } from './trends/service.js'
-import { DEFAULT_AGENT_MODEL, RunpodPlanner } from './llm/runpod.js'
+import { selectAgentPlanner } from './llm/planners.js'
 import { PlanningStore } from './planning/store.js'
 import { SecretBox } from './planning/secrets.js'
 import { PlanningService } from './planning/service.js'
@@ -42,10 +42,7 @@ const model = process.env.TREND_LLM_MODEL?.trim()
 const analyzer = model ? new OllamaAnalyzer(model, process.env.TREND_LLM_URL || 'http://127.0.0.1:11434') : undefined
 const memory = new TrendMemory(resolve(process.env.TREND_MEMORY_PATH || 'data/trends.sqlite'))
 const web = new PublicSearch(undefined, process.env.TREND_SEARXNG_URL || undefined)
-const routerKey = process.env.OPENROUTER_API_KEY?.trim()
-const runpodEndpoint = process.env.RUNPOD_LLM_ENDPOINT_ID?.trim()
-const runpodPlanner = runpodEndpoint ? new RunpodPlanner(runpodEndpoint, process.env.RUNPOD_API_KEY?.trim() || '', process.env.RUNPOD_LLM_MODEL?.trim() || DEFAULT_AGENT_MODEL) : undefined
-const planner = runpodPlanner || (routerKey ? new OpenRouterPlanner(routerKey, process.env.TREND_OPENROUTER_MODEL?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free') : model ? new OllamaPlanner(model, process.env.TREND_LLM_URL || 'http://127.0.0.1:11434') : undefined)
+const planner = selectAgentPlanner(process.env, 'trends')
 const collector = new FeedCollector()
 const service = new TrendResearchService(collector, analyzer, () => new Date(), { memory, web, planner })
 
@@ -58,10 +55,7 @@ const planningModel = modelFromEnvironment()
 const planning = new PlanningService(planningStore, new DraftExtractor(planningModel), { telegram, publicUrl: process.env.PLANNING_PUBLIC_URL || 'http://localhost:5173', agentModel: planningModel })
 registerPlanningCommands(telegram, planning)
 
-const wardrobeModel = process.env.WARDROBE_LLM_MODEL?.trim()
-const wardrobePlanner = runpodPlanner || (routerKey
-  ? new OpenRouterPlanner(routerKey, process.env.WARDROBE_OPENROUTER_MODEL?.trim() || process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free')
-  : wardrobeModel ? new OllamaPlanner(wardrobeModel, process.env.WARDROBE_LLM_URL || process.env.TREND_LLM_URL || 'http://127.0.0.1:11434') : planner)
+const wardrobePlanner = selectAgentPlanner(process.env, 'wardrobe', planner)
 const financial = await setupFinance(process.env, planning)
 if (financial?.bot) registerSharedFinance(telegram, financial.bot, financial.telegramPort, (chatId) => Boolean(planningStore.chatProfile(chatId)))
 const healthConfig = healthAiConfiguration()
