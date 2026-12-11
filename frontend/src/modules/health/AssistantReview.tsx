@@ -46,8 +46,8 @@ export function WorkoutReview({ draft, date, note, exercises, onCatalog, onOpen 
   </div>
 }
 
-export function FoodReview({ draft, products, onCatalog, onOpen }: { draft: HealthAiFood; products: Product[]; onCatalog: (value: Product[]) => void; onOpen: (items: MealItem[]) => void }) {
-  const [rows, setRows] = useState(() => draft.components.map(item => ({ ...item, productId: item.productId ?? '', grams: '' })))
+export function FoodReview({ draft, products, onCatalog, onOpen, estimated = true }: { draft: HealthAiFood; estimated?: boolean; products: Product[]; onCatalog: (value: Product[]) => void; onOpen: (items: MealItem[]) => void }) {
+  const [rows, setRows] = useState(() => draft.components.map(item => ({ ...item, productId: item.productId ?? '', grams: !estimated && item.estimatedGrams !== null ? String(item.estimatedGrams) : '' })))
   const [newProduct, setNewProduct] = useState<Omit<Product, 'id'> | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -63,11 +63,11 @@ export function FoodReview({ draft, products, onCatalog, onOpen }: { draft: Heal
       if (!rows.length) setRows([{ name: product.name, productId: product.id, estimatedGrams: null, grams: '' }])
     } catch (cause) { setError(errorMessage(cause)) } finally { setBusy(false) }
   }
-  return <div className="sp-stack"><h3>{draft.name}</h3><p className="sp-hint">Проверьте продукты и массу порции. Оценка модели по фото приблизительная; КБЖУ рассчитывается из выбранных продуктов.</p>
+  return <div className="sp-stack"><h3>{draft.name}</h3><p className="sp-hint">{estimated ? 'Проверьте продукты и массу порции. Оценка по фото приблизительная.' : 'Сверьте продукты и массу порции.'}</p>
     <fieldset disabled={busy} className="sp-stack">{rows.map((row, index) => <section className="sp-exercise-block" key={index}><div className="sp-section-title"><h3>{row.name}</h3><button type="button" className="sp-text" onClick={() => setRows(items => items.filter((_, i) => i !== index))}>Убрать</button></div><div className="sp-fields">
       <label>Продукт из справочника<select value={row.productId} onChange={e => setRows(items => items.map((item, i) => i === index ? { ...item, productId: e.target.value } : item))}><option value="">Выберите продукт</option>{products.map(product => <option key={product.id} value={product.id}>{product.name}{product.brand ? ` · ${product.brand}` : ''}</option>)}</select></label>
       <label>Подтверждённая масса, г<input type="number" min="0.01" max="100000" step="any" value={row.grams} onChange={e => setRows(items => items.map((item, i) => i === index ? { ...item, grams: e.target.value } : item))} /></label>
-      </div>{row.estimatedGrams !== null && <p className="sp-hint">Предположение модели: около {fmt(row.estimatedGrams)} г. <button type="button" className="sp-text" onClick={() => setRows(items => items.map((item, i) => i === index ? { ...item, grams: String(row.estimatedGrams) } : item))}>Использовать эту оценку</button></p>}</section>)}
+      </div>{estimated && row.estimatedGrams !== null && <p className="sp-hint">Предположение модели: около {fmt(row.estimatedGrams)} г. <button type="button" className="sp-text" onClick={() => setRows(items => items.map((item, i) => i === index ? { ...item, grams: String(row.estimatedGrams) } : item))}>Использовать эту оценку</button></p>}</section>)}
       <button type="button" className="sp-text" onClick={() => setRows(items => [...items, { name: 'Ещё один продукт', productId: '', estimatedGrams: null, grams: '' }])}>+ Добавить компонент</button>
       {newProduct ? <section className="sp-exercise-block sp-stack"><ProductFields value={newProduct} onChange={value => { setNewProduct(value); setConfirmed(false) }} /><label className="sp-check"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />Я проверил название и все значения на 100 г</label><div className="sp-inline"><button type="button" className="sp-secondary" disabled={!confirmed} onClick={() => void saveProduct()}>Сохранить продукт</button><button type="button" className="sp-text" onClick={() => setNewProduct(null)}>Отмена</button></div></section> : <div className="sp-inline">{draft.label && <button type="button" className="sp-secondary" onClick={() => { setNewProduct(draft.label); setConfirmed(false) }}>Проверить данные с этикетки</button>}<button type="button" className="sp-text" onClick={() => { setNewProduct({ name: '', brand: '', per100: { calories: NaN, protein: NaN, fat: NaN, carbs: NaN } }); setConfirmed(false) }}>+ Создать продукт вручную</button></div>}
     </fieldset>

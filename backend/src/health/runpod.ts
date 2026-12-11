@@ -26,7 +26,14 @@ export class HealthRunpodCompletion implements HealthCompletion {
     const response = await this.fetcher(`${this.base}/${path}`, { method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]), headers: { Authorization: `Bearer ${this.key}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
     if (!response.ok) {
       await response.body?.cancel()
-      throw new HealthError(response.status === 401 || response.status === 403 ? 'Ключ Runpod не принят. Проверьте настройки backend.' : response.status === 429 ? 'Runpod перегружен. Повторите запрос позже.' : 'Runpod недоступен. Проверьте endpoint и баланс.', 503)
+      const reasons: Record<number, string> = {
+        401: 'Ключ Runpod не принят. Проверьте настройки backend.',
+        402: 'Runpod отклонил запрос из-за оплаты (HTTP 402). Проверьте баланс.',
+        403: 'Ключ Runpod не принят. Проверьте права на спортивный endpoint.',
+        409: 'Runpod отклонил запуск (HTTP 409). Проверьте состояние спортивного endpoint в Runpod.',
+        429: 'Runpod перегружен. Повторите запрос позже.',
+      }
+      throw new HealthError(reasons[response.status] ?? `Runpod отклонил запрос (HTTP ${response.status}). Проверьте endpoint и баланс.`, 503)
     }
     return z.record(z.string(), z.unknown()).parse(JSON.parse(await readLimitedText(response, 256000)))
   }

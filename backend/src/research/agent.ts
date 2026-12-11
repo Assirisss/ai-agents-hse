@@ -20,7 +20,7 @@ export const budgets = {
   standard: { timeMs: 55000, model: 5, searches: 10, reads: 3 },
   deep:     { timeMs: 105000, model: 6, searches: 20, reads: 6 },
 } as const
-export type Runtime = { crossSection?: boolean; signal?: AbortSignal; allowPrivateToModel?: boolean; sources?: SourceSelection[]; onProgress?: (step: ResearchProgressEvent) => void }
+export type Runtime = { deterministic?: boolean; crossSection?: boolean; signal?: AbortSignal; allowPrivateToModel?: boolean; sources?: SourceSelection[]; onProgress?: (step: ResearchProgressEvent) => void }
 const internal = (kind: string) => ['knowledge', 'memory', 'graph', 'modules'].includes(kind)
 
 function interruptible<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -53,7 +53,7 @@ export async function runResearch(request: Request, connectors: SourceConnector[
   const en = english(request.question)
   const recent = recentQuestion.test(request.question)
   const limit = { facts: 3, brief: 5, report: 8 }[request.output] + (request.depth === 'deep' ? 2 : 0)
-  let model = options.model
+  let model = runtime.deterministic ? undefined : options.model
   const savedHits = saved?.hits.map(h => ({ ...h }))
   let trends = saved?.result.trends
   if (runtime.sources && !runtime.sources.includes('rss')) trends = undefined
