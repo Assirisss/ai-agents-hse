@@ -35,6 +35,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
   const [capabilities, setCapabilities] = useState<WardrobeAgentCapabilities | null>(null)
   const [results, setResults] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
+  const [photoError, setPhotoError] = useState('')
   const request = useRef<AbortController | null>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
@@ -78,12 +79,15 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
   }
 
   async function attach(files: File[]) {
-    const room = 3 - photos.length
+    const selected = files.filter(item => item.type.startsWith('image/')).slice(0, 3 - photos.length)
+    if (!selected.length) return
     const fresh: PendingChatPhoto[] = []
-    for (const file of files.filter(item => item.type.startsWith('image/')).slice(0, room)) {
+    let validationError = ''
+    for (const file of selected) {
       try { fresh.push({ id: crypto.randomUUID(), name: file.name, photo: await originalPhotoProcessor.process(file) }) }
-      catch (cause) { setError(cause instanceof Error ? cause.message : 'Не удалось прочитать фото') }
+      catch (cause) { validationError = cause instanceof Error ? cause.message : 'Не удалось прочитать фото' }
     }
+    setPhotoError(validationError)
     setPhotos(current => [...current, ...fresh].slice(0, 3))
   }
 
@@ -101,7 +105,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
     if (!text || request.current || !capabilities?.configured) return
     const controller = new AbortController()
     request.current = controller
-    setBusy(true); setProgress([]); setError(''); setInput('')
+    setBusy(true); setProgress([]); setError(''); setPhotoError(''); setInput('')
     const attached = [...photos]
     const user: WardrobeChatMessage = { id: crypto.randomUUID(), role: 'user', text, attachments: attached.map(photo => ({ id: photo.id, name: photo.name })), createdAt: new Date().toISOString() }
     const previous = messages
@@ -173,7 +177,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
       </div> : null}
       {capabilities && !capabilities.configured ? <div className="w-msg w-msg--ai"><div className="w-msg-b"><p>Модель стилиста не подключена. Настрой провайдера в backend и перезапусти его.</p></div></div> : null}
     </div>
-    {error ? <p className="w-hint w-st-err">{error}</p> : null}
+    {photoError || error ? <p className="w-hint w-st-err">{photoError || error}</p> : null}
     {photos.length ? <div className="w-st-tray">{photos.map(photo => <div key={photo.id} className="w-st-thumb"><BlobImage blob={photo.photo.display} alt={photo.name} /><button aria-label="Убрать фото" onClick={() => setPhotos(current => current.filter(item => item.id !== photo.id))}>×</button></div>)}</div> : null}
     <form className="w-st-in" onSubmit={(event: FormEvent) => { event.preventDefault(); void send(input) }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void attach([...event.dataTransfer.files]) }}>
       <input ref={photoInput} type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={event => { void attach([...event.target.files ?? []]); event.target.value = '' }} />
