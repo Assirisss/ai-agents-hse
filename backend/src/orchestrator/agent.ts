@@ -110,6 +110,7 @@ export class OrchestratorService extends BriefingService {
           reply.drafts.push(result.draft)
           this.invalidate(profile)
         }
+        if (result.financeEvidence?.length) reply.financeEvidence = [...(reply.financeEvidence ?? []), ...result.financeEvidence].slice(0, 20)
         if (result.stylistRequest) reply.stylistRequest = result.stylistRequest
         if (result.stylistProducts) reply.stylistProducts = [...(reply.stylistProducts ?? []), ...result.stylistProducts].slice(0, 12)
       } catch (error) {

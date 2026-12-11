@@ -4,7 +4,7 @@ import { errorText, getBriefing, getSettings } from './api'
 
 const minute = 60_000
 
-export function useBriefing() {
+export function useBriefing(revision = 0) {
   const [briefing, setBriefing] = useState<Briefing | null>(null)
   const [settings, setSettings] = useState<OrchestratorSettings | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -21,7 +21,7 @@ export function useBriefing() {
       fetching = true
       lastFetch = Date.now()
       try {
-        const [next, config] = await Promise.all([getBriefing(controller.signal, !background && attempt > 0), getSettings(controller.signal).catch(() => null)])
+        const [next, config] = await Promise.all([getBriefing(controller.signal, !background), getSettings(controller.signal).catch(() => null)])
         if (!controller.signal.aborted) {
           setSettings(config)
           setBriefing(next)
@@ -45,7 +45,7 @@ export function useBriefing() {
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [attempt])
+  }, [attempt, revision])
 
   function refresh(settingsChanged = false) {
     if (settingsChanged) setBriefing(null)

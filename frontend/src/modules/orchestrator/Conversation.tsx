@@ -61,13 +61,14 @@ function TraceDetails({ trace }: { trace: TurnTrace }) {
   </details>
 }
 
-export default function Conversation({ chat, briefing, open, dialog, onAction, onFeedback, onOpenSection, onClose }: {
+export default function Conversation({ chat, briefing, open, dialog, onAction, onFeedback, onOpenSection, insightBusy, onClose }: {
   chat: ReturnType<typeof useConversation>
   briefing: Briefing | null
   dialog: RefObject<HTMLDialogElement | null>
   open: boolean
   onAction: InsightActions['onAction']
   onFeedback: InsightActions['onFeedback']
+  insightBusy: boolean
   onOpenSection: (destination: SectionDestination) => void
   onClose: () => void
 }) {
@@ -134,6 +135,10 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
             {steps.length > 0 && <Timeline steps={steps} active={active}/>}
             {turn.reply ? <>
               <AssistantAnswer text={turn.reply.answer}/>
+              {turn.reply.financeEvidence?.map((evidence, index) => <button key={index} type="button" className="or-link"
+                onClick={() => onOpenSection({ domain: 'finance', financeEvidence: evidence })}>
+                {evidence.label} · операций: {evidence.count}<Icon name="arrow" size={14}/>
+              </button>)}
               {turn.reply.drafts.map(draft => <div className="or-draft" key={draft.domain + draft.id}>
                 <Icon name="knowledge"/>
                 <div><strong>{draft.title}</strong>
@@ -152,7 +157,7 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
                 Открыть стилиста и подготовить карточку заново
               </button>}
               {turn.reply.trace && <TraceDetails trace={turn.reply.trace} />}
-              {turn.reply.insights.length > 0 && <Insights insights={turn.reply.insights} briefing={briefing} onAction={onAction} onFeedback={onFeedback} busy={!!pending}/>}
+              {turn.reply.insights.length > 0 && <Insights insights={turn.reply.insights} briefing={briefing} onAction={onAction} onFeedback={onFeedback} busy={!!pending || insightBusy}/>}
               {turn.reply.notes.map((note, i) => <p className="or-note" key={i}>{note}</p>)}
               <small className="or-route">{routes[turn.reply.route]}{turn.reply.model && ' · ' + turn.reply.model}</small>
             </> : turn.error ? <p className="or-error" role="alert">{turn.error}</p>
@@ -164,7 +169,7 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
         {briefing && (briefing.insights.length ? <>
           <h3>Сейчас я вижу:</h3>
           <ul>{briefing.insights.map(insight => <li key={insight.id}>{insight.action
-            ? <button className="or-link" type="button" disabled={insightExpired(insight)} onClick={event => onAction(insight, event.currentTarget)}>
+            ? <button className="or-link" type="button" disabled={!!pending || insightBusy || insightExpired(insight)} onClick={event => onAction(insight, event.currentTarget)}>
               {insightExpired(insight) ? 'Подсказка устарела — обновите сводку' : insight.title}<Icon name={insight.action.kind === 'ask' ? 'answer' : 'arrow'} size={14}/>
             </button> : insight.title}</li>)}</ul>
           <p>Или спросите что-нибудь сами.</p>

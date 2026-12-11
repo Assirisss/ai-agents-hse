@@ -15,3 +15,5 @@ export const operationSchema = z.object({ kind: z.enum(['income', 'expense', 'tr
   destinationAccountId: id.nullable().optional(), categoryId: id.nullable().optional(), description: z.string().trim().max(500).default('') }).strict()
 export class FinanceError extends Error { constructor(message: string, public readonly statusCode = 400) { super(message) } }
 export function moscowToday(now = new Date()) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now) }
+
+export const paymentOccurrence = (payment: { dueDate: string; time: string }) => payment.dueDate + 'T' + payment.time

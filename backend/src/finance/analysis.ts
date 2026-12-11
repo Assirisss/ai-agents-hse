@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { FinanceAnalysis, FinanceAnalysisFact, FinanceAnalysisRequest, FinanceEvidence, FinanceSnapshot, Operation, OperationFilter } from '../../../shared/finance.js'
-import { dateSchema, FinanceError, moscowToday } from './schema.js'
+import { dateSchema, FinanceError, moscowToday, paymentOccurrence } from './schema.js'
 import { formatMoney as money, sumKopecks } from './money.js'
 
 const day = 86_400_000
@@ -59,6 +59,13 @@ function groups(rows: Operation[], key: (item: Operation) => string) {
   for (const row of rows) { const id = key(row); const items = result.get(id) || []; items.push(row); result.set(id, items) }
   return result
 }
+export function possibleDuplicateExpenses(operations: Operation[]) {
+  const eligible = operations.filter(item => item.status === 'posted' && item.kind === 'expense' && normalized(item.description))
+  return [...groups(eligible, item => JSON.stringify([item.date, item.amount, item.accountId, normalized(item.description)])).values()]
+    .filter(rows => rows.length > 1)
+    .map(rows => rows.sort((a, b) => a.id.localeCompare(b.id)))
+    .sort((a, b) => b[0]!.date.localeCompare(a[0]!.date) || a[0]!.id.localeCompare(b[0]!.id))
+}
 function median(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2)
   return sorted.length % 2 ? sorted[middle]! : Number((BigInt(sorted[middle - 1]!) + BigInt(sorted[middle]!) + 1n) / 2n)
@@ -110,7 +117,7 @@ export function analyzeFinance(snapshot: FinanceSnapshot, raw: FinanceAnalysisRe
       const incomeRows = rows.filter(item => item.kind === 'income'), income = total(incomeRows)
       add(`Доходы за период: ${money(income)}; расходы: ${money(expense)}; разница: ${money(sumKopecks([income, -expense]))}. Переводы исключены.`, [evidence(snapshot.operations, { ...allFilter, kind: 'income' }, 'Доходы за период'), currentLink])
       const until = shiftDate(today, 6)
-      const payments = snapshot.payments.filter(item => item.status === 'active' && item.dueDate >= today && item.dueDate <= until && (!request.accountId || item.accountId === request.accountId) && (!request.categoryId || item.categoryId === request.categoryId)).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.time.localeCompare(b.time))
+      const payments = snapshot.payments.filter(item => item.status === 'active' && item.recordedOccurrence?.key !== paymentOccurrence(item) && item.dueDate >= today && item.dueDate <= until && (!request.accountId || item.accountId === request.accountId) && (!request.categoryId || item.categoryId === request.categoryId)).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.time.localeCompare(b.time))
       add(payments.length ? `Ближайшие сохранённые напоминания (${today} — ${until}): ${payments.slice(0, 5).map(item => `«${item.title}» — ${item.dueDate} ${item.time} МСК${item.amount === null ? ', сумма не задана' : `, ${money(item.amount)}`}`).join('; ')}. Это плановые платежи, они не включены в расходы.` : `На ${today} — ${until} активных сохранённых напоминаний о платежах не найдено.`)
       result.limitations.push('Сроки платежей взяты из сохранённых напоминаний; выполнение задачи и фактическая оплата учитываются отдельно.')
     }
@@ -152,7 +159,7 @@ export function analyzeFinance(snapshot: FinanceSnapshot, raw: FinanceAnalysisRe
       found++
       add(`Необычно крупная запись: «${item.description || 'Без описания'}», ${item.date}, ${money(item.amount)}. Медиана выбранных записей категории «${categoryName(item.categoryId || '')}» за 90 дней до периода — ${money(typical)} (${history.length} записей). Сумма больше удвоенной медианы и медианы плюс три медианных отклонения. Это повод проверить запись, а не вывод о мошенничестве.`, [{ label: 'Проверить необычную запись', filter: { ...currentFilter, from: item.date, to: item.date }, operationIds: [item.id], count: 1 }, evidence(snapshot.operations, { ...baselineFilter, categoryId: item.categoryId || undefined }, 'История для сравнения')], 'hypothesis')
     }
-    const duplicates = [...groups(current.filter(item => item.description.trim()), item => JSON.stringify([item.date, item.amount, item.accountId, normalized(item.description)])).values()].filter(rows => rows.length > 1)
+    const duplicates = possibleDuplicateExpenses(current)
     for (const rows of duplicates.slice(0, 3)) add(`Возможный дубликат: ${rows.length} записей по ${money(rows[0]!.amount)}, ${rows[0]!.date}, описание «${rows[0]!.description}», один счёт. Это могут быть разные покупки; сверьте их вручную.`, [{ label: 'Проверить совпавшие записи', filter: { ...currentFilter, from: rows[0]!.date, to: rows[0]!.date, query: rows[0]!.description }, operationIds: rows.map(item => item.id), count: rows.length }], 'hypothesis')
     if (!found && !duplicates.length) add('По выбранным правилам необычных сумм и возможных дубликатов не найдено. Это не гарантирует отсутствие ошибок или подозрительных списаний.')
     if (!baselineGroups.size || [...baselineGroups.values()].some(rows => rows.length < 5 || new Set(rows.map(row => row.date)).size < 3) || current.some(item => !baselineGroups.has(item.categoryId || ''))) result.limitations.push('Для части категорий недостаточно истории: нужно минимум 5 предыдущих записей на 3 разных датах. Для них отклонения суммы не оценивались.')

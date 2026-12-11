@@ -1,8 +1,8 @@
 import type { SectionResearch } from '../research/section-tool.js'
-import { randomBytes, randomUUID } from 'node:crypto'
-import type { AssistantReply, CalendarAccount, DraftConfirmation, DraftItem, GoogleConfig, Occurrence, PlanningCapabilities, PlanningDraft, PlanningEvent, PlanningSettings, PlanningSource, PlanningTask, TelegramLink, TelegramStatus } from '../../../shared/planning.js'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import type { AssistantReply, CalendarAccount, CalendarBlock, CalendarBlockTarget, DraftConfirmation, DraftItem, GoogleConfig, Occurrence, PlanningCapabilities, PlanningDraft, PlanningEvent, PlanningSettings, PlanningSource, PlanningTask, TelegramLink, TelegramStatus } from '../../../shared/planning.js'
 import type { TelegramService } from '../telegram/service.js'
-import { agenda, dayBrief } from './agenda.js'
+import { agenda, dayBrief, isOverdue } from './agenda.js'
 import { CalDavClient, yandexCalDavUrl } from './caldav.js'
 import { type PlanningRuntime, answerRequest } from './agent.js'
 import { DraftExtractor } from './extract.js'
@@ -13,6 +13,7 @@ import { calendarPatchSchema, confirmSchema, draftRequestSchema, eventInputSchem
 import type { AccountRecord, PlanningStore } from './store.js'
 import { AuthError, SyncEngine, type CalendarClient } from './sync.js'
 import { addDays, dayRange, isDateKey, localDate, parseDateKey } from './time.js'
+import { blockTargetKey, calendarSuggestions, defaultBlockMinutes, fitsCalendarBlock, hasUpcomingBlock, isPaymentTask } from './suggestions.js'
 
 type YandexSecret = { login: string; password: string; calendarUrl?: string }
 export type PlanningOptions = { clock?: () => Date; telegram?: TelegramService; publicUrl?: string; fetcher?: typeof fetch; yandexUrl?: string; agentModel?: ToolModel }
@@ -70,7 +71,7 @@ export class PlanningService {
     if (!event) throw new PlanningError('Событие не найдено', 404)
     return event
   }
-  createEvent(profileId: string, input: unknown, source: PlanningSource = 'manual'): PlanningEvent {
+  createEvent(profileId: string, input: unknown, source: PlanningSource = 'manual', blockTarget?: CalendarBlockTarget): PlanningEvent {
     const value = eventInputSchema.parse(input)
     const settings = this.store.settings(profileId)
     const calendarId = value.calendarId === undefined ? settings.defaultCalendarId : value.calendarId
@@ -80,6 +81,7 @@ export class PlanningService {
       id: randomUUID(), title: value.title, description: value.description, location: value.location, allDay: value.allDay, start: value.start, end: value.end,
       timeZone: value.timeZone || settings.timeZone, rrule: value.rrule, exdates: value.exdates, reminderMinutes: value.reminderMinutes, calendarId,
       source, readOnly: false, recurrenceOf: null, recurrenceId: null, cancelled: false, createdAt: at, updatedAt: at,
+      ...(blockTarget && { calendarBlockFor: blockTarget }),
     }
     this.store.saveEvent(profileId, event)
     this.afterLocalChange(event.calendarId)
@@ -150,16 +152,19 @@ export class PlanningService {
   }
   /** A repeating obligation creates its next instance with the next deadline. */
   completeTask(profileId: string, id: string): { task: PlanningTask; next: PlanningTask | null } {
-    const current = this.task(profileId, id)
-    if (current.status === 'done') return { task: current, next: null }
-    const at = this.clock().toISOString()
-    const task = this.store.saveTask(profileId, { ...current, status: 'done', completedAt: at, updatedAt: at })
-    let next: PlanningTask | null = null
-    if (current.rrule && current.due) {
-      const due = nextOccurrence(current.rrule, current.due, current.timeZone || this.store.settings(profileId).timeZone)
-      if (due) next = this.store.saveTask(profileId, { ...current, id: randomUUID(), due, status: 'open', completedAt: null, createdAt: at, updatedAt: at })
-    }
-    return { task, next }
+    return this.store.transaction(() => {
+      const current = this.task(profileId, id)
+      if (current.status === 'done') return { task: current, next: null }
+      const at = this.clock().toISOString()
+      const task = this.store.saveTask(profileId, { ...current, status: 'done', completedAt: at, updatedAt: at })
+      const due = current.rrule && current.due
+        ? nextOccurrence(current.rrule, current.due, current.timeZone || this.store.settings(profileId).timeZone)
+        : null
+      const next = due ? this.store.saveTask(profileId, {
+        ...current, id: randomUUID(), due, status: 'open', completedAt: null, createdAt: at, updatedAt: at,
+      }) : null
+      return { task, next }
+    })
   }
   deleteTask(profileId: string, id: string) {
     if (!this.store.deleteTask(profileId, id)) throw new PlanningError('Задача не найдена', 404)
@@ -172,6 +177,10 @@ export class PlanningService {
     parseDateKey(date)
     return dayBrief(this.store.events(profileId), this.store.tasks(profileId), date, this.store.settings(profileId), this.clock())
   }
+  suggestions(profileId: string, today: ReturnType<PlanningService['brief']>, now: Date) {
+    const tomorrow = this.brief(profileId, addDays(today.date, 1))
+    return calendarSuggestions(today, tomorrow, this.store.events(profileId), now)
+  }
   agenda(profileId: string, from = this.today(profileId), days = 7) {
     parseDateKey(from)
     if (!Number.isInteger(days) || days < 1 || days > 42) throw new PlanningError('Период: от 1 до 42 дней')
@@ -179,6 +188,51 @@ export class PlanningService {
   }
 
   // Drafts: free text → proposal → explicit confirmation
+  private validateCalendarBlock(profileId: string, block: CalendarBlock, at: Date) {
+    const { target } = block
+    const { timeZone } = this.settings(profileId)
+    if (hasUpcomingBlock(this.store.events(profileId), target, at)) throw new PlanningError('Время уже выделено в календаре.', 409)
+
+    let title: string, duration: number
+    if (target.kind === 'overdue_task') {
+      const task = this.store.task(profileId, target.taskId)
+      if (!task || !isOverdue(task, at, timeZone) || isPaymentTask(task)) {
+        throw new PlanningError('Задача больше не подходит для планирования. Обновите сводку.', 409)
+      }
+      title = 'Поработать над задачей: ' + task.title
+      duration = task.durationMinutes ?? defaultBlockMinutes
+    } else {
+      const start = Date.parse(target.eventStart)
+      const event = start > at.getTime() && this.occurrences(profileId, new Date(start), new Date(start + 1))
+        .find(item => item.eventId === target.eventId && Date.parse(item.start) === start && !item.allDay)
+      if (!event || Date.parse(block.end) > start || this.store.event(profileId, target.eventId)?.calendarBlockFor) {
+        throw new PlanningError('Событие изменилось или окно выходит за его начало. Обновите сводку.', 409)
+      }
+      title = 'Подготовка: ' + event.title
+      duration = defaultBlockMinutes
+    }
+
+    const date = localDate(new Date(block.start), timeZone)
+    const today = localDate(at, timeZone)
+    if (date < today || date > addDays(today, 1) || !fitsCalendarBlock(block, this.brief(profileId, date), at)) {
+      throw new PlanningError('Предложенное окно больше не свободно. Выберите другое время или обновите сводку.', 409)
+    }
+    return { title: title.slice(0, 200), duration }
+  }
+
+  createCalendarBlockDraft(profileId: string, block: CalendarBlock) {
+    const at = this.clock()
+    const { title, duration } = this.validateCalendarBlock(profileId, block, at)
+    if (Date.parse(block.end) - Date.parse(block.start) !== duration * 60_000) {
+      throw new PlanningError('Длительность изменилась. Обновите сводку.', 409)
+    }
+    const id = createHash('sha256').update(JSON.stringify([profileId, blockTargetKey(block.target), block.start, block.end])).digest('hex')
+    return this.store.draft(profileId, id) ?? this.store.saveDraft(profileId, {
+      id, text: title, calendarBlockFor: block.target, createdAt: at.toISOString(), method: 'parser', question: null, notes: [],
+      items: [{ kind: 'event', title, start: block.start, end: block.end, allDay: false, durationMinutes: duration, assumptions: [], missing: [], conflicts: [] }],
+    })
+  }
+
   async createDraft(profileId: string, input: unknown, signal?: AbortSignal): Promise<PlanningDraft> {
     const request = draftRequestSchema.parse(input)
     const settings = this.store.settings(profileId)
@@ -231,7 +285,18 @@ export class PlanningService {
       return eventInputSchema.parse({ title: item.title, allDay, start: item.start, end, rrule: item.rrule ?? null })
     })
     const tasks = items.filter((item) => item.kind === 'task').map((item) => taskInputSchema.parse({ title: item.title, due: item.due ?? null, durationMinutes: item.durationMinutes ?? null, reminderMinutes: item.reminderMinutes ?? null, rrule: item.rrule ?? null }))
-    const created = { events: events.map((value) => this.createEvent(profileId, value, source)), tasks: tasks.map((value) => this.createTask(profileId, value, source)) }
+    const target: CalendarBlockTarget | undefined = draft.calendarBlockFor
+    if (target) {
+      const [event] = events
+      if (!event || items.length !== 1 || event.allDay || event.rrule) {
+        throw new PlanningError('Выберите один блок времени без повторения.', 422)
+      }
+      this.validateCalendarBlock(profileId, { target, start: event.start, end: event.end }, this.clock())
+    }
+    const created = {
+      events: events.map((value) => this.createEvent(profileId, value, source, target)),
+      tasks: tasks.map((value) => this.createTask(profileId, value, source)),
+    }
     this.store.deleteDraft(profileId, id)
     return { created }
   }

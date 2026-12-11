@@ -1,3 +1,4 @@
+import type { FinanceEvidence } from '../../../shared/finance.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Briefing, OrchestratorAskRequest, OrchestratorDomain, ModelUsage, PendingDraft } from '../../../shared/orchestrator.js'
@@ -63,7 +64,7 @@ function price(item: WardrobeProduct) {
   return item.offer ? item.offer.amount + ' ' + item.offer.currency : ''
 }
 
-export type ToolResult = { outcome?: 'ok' | 'limited' | 'error'; reason?: string; usage?: ModelUsage; stylistRequest?: string; stylistProducts?: WardrobeProduct[]; text: string; draft?: PendingDraft; data?: unknown; privateResearch?: boolean }
+export type ToolResult = { outcome?: 'ok' | 'limited' | 'error'; reason?: string; usage?: ModelUsage; financeEvidence?: FinanceEvidence[]; stylistRequest?: string; stylistProducts?: WardrobeProduct[]; text: string; draft?: PendingDraft; data?: unknown; privateResearch?: boolean }
 function required<T>(service: T | undefined, domain: OrchestratorDomain): T {
   if (!service) throw new OrchestratorError('Раздел «' + titles[domain] + '» не подключён.', 503)
   return service
@@ -130,7 +131,7 @@ export async function executeTool(name: Exclude<ToolName, 'finish'>, raw: unknow
       if (!reply) throw new OrchestratorError('Финансовый ассистент не вернул ответ.', 502)
       const draft = reply.draft
       const privateResearch = reply.steps.some(s => s.tool === 'research')
-      return { text: reply.text, usage: privateResearch ? undefined : usage, privateResearch, outcome: reply.outcome ?? (reply.steps.some(s => s.status === 'error') ? 'limited' : 'ok'), draft: draft?.status === 'pending' ? { domain: 'finance', id: draft.id, title: draft.description || 'Черновик операции', confirmIn: 'Финансы → Черновики и чеки' } : undefined }
+      return { text: reply.text, financeEvidence: reply.evidence, usage: privateResearch ? undefined : usage, privateResearch, outcome: reply.outcome ?? (reply.steps.some(s => s.status === 'error') ? 'limited' : 'ok'), draft: draft?.status === 'pending' ? { domain: 'finance', id: draft.id, title: draft.description || 'Черновик операции', confirmIn: 'Финансы → Черновики и чеки' } : undefined }
     }
     case 'ask_health': {
       const args = schemas[name].parse(raw)

@@ -45,7 +45,7 @@ export class PlanningStore {
   private closed = false
   close() { if (!this.closed) { this.closed = true; this.db.close() } }
   private now() { return this.clock().toISOString() }
-  private transaction<T>(work: () => T): T {
+  transaction<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
     try { const result = work(); this.db.exec('COMMIT'); return result } catch (error) { this.db.exec('ROLLBACK'); throw error }
   }

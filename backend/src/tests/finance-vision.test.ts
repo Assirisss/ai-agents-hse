@@ -94,6 +94,21 @@ test('receipt API explains provider errors without leaking bodies or writing dra
   } finally { await app.close(); await rm(directory, { recursive: true, force: true }) }
 })
 
+test('vision reads a single JSON code block surrounded by model commentary', async () => {
+  const content = 'Результат распознавания:\n\n```json\n{"amount":8920,"date":"2023-09-27"}\n```\n\nПроверьте итог.'
+  const vision = new FinanceReceiptVision(config, async () =>
+    Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] }))
+  const result = await recognizeReceipt(image, { vision })
+  assert.equal(result.amount, 8920)
+  assert.equal(result.date, '2023-09-27')
+})
+
+test('a truncated vision response cannot produce a draft', async () => {
+  const vision = new FinanceReceiptVision(config, async () =>
+    Response.json({ choices: [{ finish_reason: 'length', message: { content: '{"amount":8920' } }] }))
+  await assert.rejects(recognizeReceipt(image, { vision }), /Ответ модели оборвался/)
+})
+
 test('invalid model responses are upstream errors rather than invalid user parameters', async () => {
   for (const payload of [
     'server-secret not JSON',

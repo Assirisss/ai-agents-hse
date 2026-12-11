@@ -96,6 +96,7 @@ export class SyncEngine {
       reminderMinutes: base.reminderMinutes ?? null, calendarId: calendar.id, source: base.source ?? client.provider,
       readOnly: !calendar.writable || Boolean(data.recurrenceId && !client.editableExceptions), recurrenceOf: parent?.event.id ?? base.recurrenceOf ?? null,
       recurrenceId: data.recurrenceId, cancelled: data.cancelled, createdAt: base.createdAt ?? stamp(), updatedAt: stamp(),
+      calendarBlockFor: base.calendarBlockFor,
     })
 
     const replaceChildren = (parent: PlanningEvent, item: RemoteItem) => {

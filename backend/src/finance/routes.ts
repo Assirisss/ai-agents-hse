@@ -37,7 +37,10 @@ export function registerFinanceRoutes(app: FastifyInstance, finance?: FinanceSer
   app.get('/api/finance/payments', async req => { await paymentService().sync(profile(req.query));return paymentService().list(profile(req.query)) })
   app.post('/api/finance/payments', async req => paymentService().create(profile(req.query),req.body))
   app.post('/api/finance/payments/:id/cancel', async req => paymentService().cancel(profile(req.query),params(req.params)))
-  app.post('/api/finance/payments/:id/draft', async req => paymentService().draft(profile(req.query),params(req.params)))
+  app.post('/api/finance/payments/:id/draft', async req => {
+    const { occurrence } = z.object({ occurrence: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/).optional() }).strict().parse(req.body ?? {})
+    return paymentService().draft(profile(req.query), params(req.params), occurrence)
+  })
 
   app.get('/api/finance/state',async(req)=>service().state(profile(req.query)))
   app.post('/api/finance/analysis', {bodyLimit:16384}, async(req)=>service().analyze(profile(req.query),req.body))

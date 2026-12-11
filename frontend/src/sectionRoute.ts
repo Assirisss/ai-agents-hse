@@ -1,8 +1,9 @@
+import type { FinanceEvidence } from '../../shared/finance'
 import type { OrchestratorDomain } from '../../shared/orchestrator'
 import type { WardrobeProduct } from '../../shared/wardrobe-agent'
 
 /** Where the general assistant sends the user; `stylistProducts` are cards the stylist already found, shown again without a new search. */
-export type SectionDestination = { domain: OrchestratorDomain; draftId?: string; stylistText?: string; stylistProducts?: WardrobeProduct[] }
+export type SectionDestination = { domain: OrchestratorDomain; draftId?: string; financeEvidence?: FinanceEvidence; stylistText?: string; stylistProducts?: WardrobeProduct[] }
 
 /** The open section lives in `?section=` so a reload, a bookmark or a shared link opens the same place. */
 export function initialSection<T extends string>(known: readonly T[], fallback: T, aliases: Record<string, T> = {}): T {

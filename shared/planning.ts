@@ -4,12 +4,20 @@
 export type PlanningSource = 'manual' | 'parser' | 'ai' | 'google' | 'yandex'
 export type CalendarProvider = 'google' | 'yandex'
 
+export type CalendarBlockTarget =
+  | { kind: 'overdue_task'; taskId: string }
+  | { kind: 'event_preparation'; eventId: string; eventStart: string }
+
+export type CalendarBlock = { target: CalendarBlockTarget; start: string; end: string }
+export type CalendarSuggestion = CalendarBlock & { title: string }
+
 /**
  * Timed events store UTC instants (`2026-10-20T07:00:00.000Z`) and an IANA zone for recurrence and display.
  * All-day events store dates (`2026-10-20`); the end date is exclusive, as in iCalendar.
  */
 export type PlanningEvent = {
   id: string
+  calendarBlockFor?: CalendarBlockTarget
   title: string
   description: string
   location: string
@@ -151,6 +159,7 @@ export type DraftItem = {
 export type DraftMethod = 'parser' | 'ai' | 'parser+ai' | 'agent'
 export type PlanningDraft = {
   id: string
+  calendarBlockFor?: CalendarBlockTarget
   text: string
   items: DraftItem[]
   method: DraftMethod

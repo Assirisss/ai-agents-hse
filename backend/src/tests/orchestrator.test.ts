@@ -68,30 +68,30 @@ function observations() {
   return [
     snapshot('planning', { overdue: 1, overload: true, timed: 0, window: { start: '16:00', end: '16:45', minutes: 45 } },
       ['planning.overdue', 'planning.overload', 'planning.date', 'planning.timed', 'planning.window']),
-    snapshot('finance', { expense: 12501, previousExpense: 10000, payment: { id: 'one', title: 'Аренда', date: '2026-12-12' } },
+    snapshot('finance', { duplicate: null, spending: { expense: 12501, previousExpense: 10000, from: '2026-12-01', to: date, previousFrom: '2026-11-01', previousTo: '2026-11-09' }, payment: { id: 'one', title: 'Аренда', date: '2026-12-12', amount: null, occurrence: '2026-12-12T09:00' } },
       ['finance.expense', 'finance.previousExpense', 'finance.payment.one']),
     snapshot('health', { gap: 3 }, ['health.gap']),
     snapshot('wardrobe', { weather: { tMin: 5, tMax: 15, rain: false, snow: false }, outfit: false }, ['wardrobe.outfit', 'wardrobe.weather']),
   ]
 }
 const derive = (rows: Observation[]) => deriveInsights(rows, 'owner', date, now())
-const ruleOrder = ['overdue_tasks', 'overloaded_day', 'workout_gap', 'payment_soon', 'spending_pace', 'weather_outfit']
+const ruleOrder = ['overdue_tasks', 'overloaded_day', 'workout_gap', 'payment_soon', 'spending_pace', 'duplicate_expenses', 'weather_outfit', 'event_preparation', 'overdue_payment']
 
 test('checks keep rule order and match triggered insights in a mixed briefing', () => {
   const rows = observations()
   rows[0].signals.overdue = 0
   rows[2].signals.gap = 1
-  rows[1].signals.previousExpense = 0
+  rows[1].signals.spending!.previousExpense = 0
   const { checks, insights } = evaluateRules(rows, 'owner', date, now())
   assert.deepEqual(checks.map(check => check.rule), ruleOrder)
-  assert.deepEqual(checks.map(check => check.status), ['clear', 'triggered', 'clear', 'triggered', 'skipped', 'triggered'])
+  assert.deepEqual(checks.map(check => check.status), ['clear', 'triggered', 'clear', 'triggered', 'skipped', 'clear', 'triggered', 'clear', 'skipped'])
   assert.match(checks[2].detail, /1 дн.*3 дн/)
   assert.match(checks[4].detail, /прошлый месяц/)
   assert.deepEqual(checks.filter(check => check.status === 'triggered').map(c => c.rule).sort(), insights.map(i => i.rule).sort())
   const payment = insights.find(i => i.rule === 'payment_soon')!
   const evidence = insightEvidence({ ...payment, basedOn: [...payment.basedOn, 'missing'] }, rows.map(row => row.snapshot))
   assert.deepEqual(evidence.map(({ section, fact }) => [section, fact.id]), [
-    [titles.finance, 'finance.payment.one'], [titles.planning, 'planning.date'],
+    [titles.finance, 'finance.payment.one'],
   ])
 })
 
@@ -100,10 +100,10 @@ test('checks explain unavailable, failed and excluded sections even when signals
   rows[2].snapshot.status = 'unavailable'
   rows[1].snapshot.status = 'error'
   const { checks, insights } = evaluateRules(rows, 'owner', date, now())
-  assert.deepEqual(checks.slice(2).map(c => c.status), Array(4).fill('skipped'))
+  assert.deepEqual(checks.slice(2).map(c => c.status), [...Array(5).fill('skipped'), 'clear', 'skipped'])
   assert.match(checks[2].detail, /«Спорт и питание» не подключён/)
   assert.match(checks[3].detail, /«Финансы» временно недоступен/)
-  assert.match(checks[5].detail, /«Гардероб» выключен в настройках/)
+  assert.match(checks[6].detail, /«Гардероб» выключен в настройках/)
   assert.deepEqual(insights.map(i => i.rule), ruleOrder.slice(0, 2))
 })
 
@@ -111,7 +111,8 @@ test('today-only checks use the local briefing date', () => {
   const { checks, insights } = evaluateRules(observations(), 'owner', date, now(), 'America/Los_Angeles')
   assert.deepEqual(checks.filter(c => c.status === 'skipped').map(c => [c.rule, c.detail]), [
     ['overdue_tasks', 'Проверяется только для сегодняшнего дня.'], ['overloaded_day', 'Проверяется только для сегодняшнего дня.'],
-    ['workout_gap', 'Проверяется только для сегодняшнего дня.'], ['weather_outfit', 'Проверяется только для сегодняшнего дня.'],
+    ['workout_gap', 'Проверяется только для сегодняшнего дня.'], ['duplicate_expenses', 'Проверяется только для сегодняшнего дня.'], ['weather_outfit', 'Проверяется только для сегодняшнего дня.'],
+    ['event_preparation', 'Проверяется только для сегодняшнего дня.'], ['overdue_payment', 'Проверяется только для сегодняшнего дня.'],
   ])
   assert.equal(insights.length, 2)
 })
@@ -119,7 +120,8 @@ test('today-only checks use the local briefing date', () => {
 test('clear checks require observed data, including a payment feed, workout history and forecast', () => {
   const rows = observations()
   Object.assign(rows[0].signals, { overdue: 0, overload: false, window: undefined })
-  Object.assign(rows[1].signals, { expense: 12500, payment: undefined })
+  rows[1].signals.spending!.expense = 12500
+  rows[1].signals.payment = undefined
   rows[1].snapshot.facts.push({ id: 'finance.payments', label: 'Предстоящие платежи', value: '0' })
   rows[3].signals.outfit = true
   const evaluate = () => evaluateRules(rows, 'owner', date, now()).checks
@@ -128,11 +130,11 @@ test('clear checks require observed data, including a payment feed, workout hist
   assert.match(checks[2].detail, /45 мин/)
   assert.match(checks[3].detail, /3 дня/)
   assert.match(checks[4].detail, /25%/)
-  assert.match(checks[5].detail, /уже выбран/)
+  assert.match(checks[6].detail, /уже выбран/)
   rows[1].snapshot.facts = rows[1].snapshot.facts.filter(fact => fact.id !== 'finance.payments')
   rows[2].signals.gap = undefined
   rows[3].signals.weather = undefined
-  assert.deepEqual(evaluate().filter(check => check.status === 'skipped').map(check => check.rule), ['workout_gap', 'payment_soon', 'weather_outfit'])
+  assert.deepEqual(evaluate().filter(check => check.status === 'skipped').map(check => check.rule), ['workout_gap', 'payment_soon', 'weather_outfit', 'overdue_payment'])
 })
 
 test('six rules fire at the documented boundaries with stable IDs, real fact IDs and actionable prompts', () => {
@@ -153,9 +155,8 @@ const negative: [string, (rows: Observation[]) => void][] = [
   ['workout_gap', r => { r[0].signals.window!.minutes = 44 }],
   ['workout_gap', r => { r[2].signals.gap = undefined }],
   ['payment_soon', r => { r[1].signals.payment!.date = '2026-12-13' }],
-  ['payment_soon', r => { r[0].snapshot.status = 'error' }],
-  ['spending_pace', r => { r[1].signals.expense = 12500 }],
-  ['spending_pace', r => { r[1].signals.previousExpense = 0 }],
+  ['spending_pace', r => { r[1].signals.spending!.expense = 12500 }],
+  ['spending_pace', r => { r[1].signals.spending!.previousExpense = 0 }],
   ['weather_outfit', r => { r[3].signals.weather!.tMin = 6 }],
   ['weather_outfit', r => { r[3].signals.outfit = true }],
   ['weather_outfit', r => { r[3].snapshot.facts = [] }],
@@ -493,7 +494,7 @@ test('a real briefing joins the correct dates, exposes weather freshness and omi
     days: [{ date, tMin: -1, tMax: 2, feelsMin: -3, code: 71, label: 'Снег', precipMm: 2, precipChance: 90, windMax: 3, rain: false, snow: true }],
   }) } })
   const day = await app.briefing(profile)
-  assert.equal(day.insights.length, 6)
+  assert.equal(day.insights.length, 7)
   assert.equal(day.sections.find(s => s.domain === 'wardrobe')?.asOf, weatherAt)
   assert.match(day.text, /13:00 · Обзор проекта/)
   assert.match(day.text, /2200 ккал/)
@@ -925,4 +926,50 @@ test('planning agent stages proposals until completion and cannot execute draft 
   assert.equal(reply.steps[0].status, 'error')
   assert.equal(reply.draft, null)
   assert.equal(save.mock.callCount(), 0)
+})
+
+test('calendar proposals are read-only and stale or overlapping blocks cannot be saved', async t => {
+  const planning = planningService(t)
+  const app = service(t, { planning })
+  const owner = 'owner'
+  const task = planning.createTask(owner, { title: 'Отчёт', due: '2026-12-08', durationMinutes: 45 })
+  const meeting = planning.createEvent(owner, { title: 'Встреча', start: date + 'T09:00:00Z', end: date + 'T10:00:00Z' })
+  const day = await app.briefing(owner)
+  const taskAction = day.insights.find(insight => insight.rule === 'overdue_tasks')?.action
+  const prepAction = day.insights.find(insight => insight.rule === 'event_preparation')?.action
+  assert.ok(taskAction?.kind === 'calendar_draft')
+  assert.ok(prepAction?.kind === 'calendar_draft')
+  assert.equal(planning.store.events(owner).length, 1)
+  assert.ok(Date.parse(taskAction.block.end) <= Date.parse(prepAction.block.start))
+  assert.ok(Date.parse(prepAction.block.end) <= Date.parse(meeting.start))
+  assert.throws(() => planning.createCalendarBlockDraft('another', taskAction.block), /Задача больше не подходит/)
+  const draft = planning.createCalendarBlockDraft(owner, taskAction.block)
+  assert.equal(planning.createCalendarBlockDraft(owner, taskAction.block).id, draft.id)
+  planning.createEvent(owner, { title: 'Новое событие', start: taskAction.block.start, end: taskAction.block.end })
+  assert.throws(() => planning.confirmDraft(owner, draft.id), /окно больше не свободно/)
+  assert.equal(planning.store.events(owner).length, 2)
+  assert.equal(planning.store.task(owner, task.id)?.status, 'open')
+
+  planning.deleteEvent(owner, meeting.id)
+  assert.throws(() => planning.createCalendarBlockDraft(owner, prepAction.block), /Событие изменилось/)
+})
+
+test('an unpaid overdue payment keeps its draft action alongside an upcoming payment', async t => {
+  const planning = planningService(t), store = new MemoryFinanceStore()
+  const finance = new FinanceService(store, undefined, undefined, { now })
+  const payments = new PaymentService(store, finance, planning, { now })
+  const app = service(t, { finance, payments, planning })
+  const old = await payments.create('owner', {
+    title: 'Интернет', dueDate: '2026-12-08', amount: 100_000, accountId: 'cash', categoryId: 'home',
+  })
+  await payments.create('owner', { title: 'Аренда', dueDate: '2026-12-10' })
+  const briefing = await app.briefing('owner')
+  assert.ok(briefing.insights.some(insight => insight.rule === 'payment_soon'))
+  const overdue = briefing.insights.find(insight => insight.rule === 'overdue_payment')
+  assert.ok(overdue?.action?.kind === 'payment_draft')
+  assert.equal(overdue.action.paymentId, old.id)
+  const draft = await payments.draft('owner', overdue.action.paymentId, overdue.action.occurrence)
+  await finance.confirmDraft('owner', draft.id, draft.revision)
+  assert.equal(planning.task('owner', old.planningTaskId).status, 'done')
+  assert.ok(!(await app.briefing('owner', undefined, true)).insights.some(insight => insight.rule === 'overdue_payment'))
 })

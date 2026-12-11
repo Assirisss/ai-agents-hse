@@ -6,6 +6,7 @@ import { briefingDetails, insightExpired } from '../../../../shared/orchestrator
 import { Icon } from '../research/icons'
 import { workspaceProfile } from '../../lib/profile'
 import Conversation from './Conversation'
+import { openInsightDraft } from './openInsightDraft'
 import { Noticed } from './Insights'
 import SettingsDialog from './SettingsDialog'
 import { useBriefing } from './useBriefing'
@@ -56,6 +57,8 @@ export default function OrchestratorPage({ onOpenSection }: Props) {
     try { sessionStorage.setItem(actionKey, JSON.stringify(acted)) } catch { /* Keep actions in memory. */ }
   }, [actionKey, acted])
   const [feedbackError, setFeedbackError] = useState('')
+  const submittingDraft = useRef(false)
+  const [draftBusy, setDraftBusy] = useState(false)
   // Re-render at minute boundaries so a page left open across local midnight disables yesterday's actions.
   const [, tick] = useState(0)
   useEffect(() => {
@@ -93,14 +96,32 @@ export default function OrchestratorPage({ onOpenSection }: Props) {
   async function actOnInsight(insight: Insight, opener: HTMLButtonElement) {
     const { action } = insight
     if (!action || insightExpired(insight) || !briefing?.insights.some(i => i.id === insight.id && i.fingerprint === insight.fingerprint)) return
+    if (submittingDraft.current) return
+    let destination: SectionDestination | undefined
     if (action.kind === 'ask') {
       if (chat.pending) return
       if (!chatOpen) openChat(opener)
       if (!await chat.send(action.prompt)) return
+    } else if (action.kind === 'payment_draft' || action.kind === 'calendar_draft') {
+      submittingDraft.current = true
+      setDraftBusy(true)
+      setFeedbackError('')
+      try {
+        destination = await openInsightDraft(action)
+      } catch (cause) {
+        setFeedbackError(errorText(cause))
+        refresh()
+        return
+      } finally {
+        submittingDraft.current = false
+        setDraftBusy(false)
+      }
     }
     const id = insight.id + '/' + insight.fingerprint
     setActed(previous => [...previous.filter(key => key.includes(':' + briefing.date + '/') && key !== id), id])
     if (action.kind === 'open') openSection({ domain: action.domain })
+    else if (action.kind === 'review_finance') openSection({ domain: 'finance', financeEvidence: action.evidence })
+    else if (destination) openSection(destination)
   }
   async function feedback(insight: Insight, action: 'dismiss' | 'snooze') {
     setFeedbackError('')
@@ -133,7 +154,7 @@ export default function OrchestratorPage({ onOpenSection }: Props) {
       <button className="or-button" type="button" onClick={() => refresh()}>Повторить</button></div>}
     {feedbackError && <p className="or-error" role="alert">{feedbackError}</p>}
     {briefing ? <>
-      <Noticed briefing={briefing} settings={settings} onSettings={openSettings} onAction={actOnInsight} onFeedback={feedback} busy={!!chat.pending}/>
+      <Noticed briefing={briefing} settings={settings} onSettings={openSettings} onAction={actOnInsight} onFeedback={feedback} busy={!!chat.pending || draftBusy}/>
       <section aria-labelledby="or-sections-title">
         <h2 id="or-sections-title">Обзор разделов</h2>
         {briefing.sections.length ? <div className="or-grid">{briefing.sections.map(snapshot =>
@@ -154,7 +175,7 @@ export default function OrchestratorPage({ onOpenSection }: Props) {
     </button>
     {remaining > 0 && <span id="or-unhandled" className="or-sr-only">Подсказок без действия: {remaining}</span>}
     <Conversation chat={chat} briefing={briefing} open={chatOpen} dialog={dialog} onOpenSection={openSection}
-      onAction={actOnInsight} onFeedback={feedback} onClose={() => setChatOpen(false)}/>
+      onAction={actOnInsight} onFeedback={feedback} insightBusy={draftBusy} onClose={() => setChatOpen(false)}/>
     {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} onSaved={() => {
       setSettingsOpen(false)
       refresh(true)

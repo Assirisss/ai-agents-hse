@@ -9,6 +9,8 @@
  *   never confirms a draft, it points the user to the section that owns it.
  */
 
+import type { FinanceEvidence } from './finance.js'
+import type { CalendarBlock } from './planning.js'
 import type { WardrobeProduct } from './wardrobe-agent.js'
 
 export type OrchestratorDomain = 'planning' | 'finance' | 'health' | 'wardrobe' | 'research'
@@ -58,6 +60,9 @@ export type InsightAction =
   | { kind: 'open'; domain: OrchestratorDomain; label: string }
   /** Sends `prompt` to the orchestrator as a user message (it may delegate further). */
   | { kind: 'ask'; label: string; prompt: string }
+  | { kind: 'review_finance'; label: string; evidence: FinanceEvidence }
+  | { kind: 'payment_draft'; label: string; paymentId: string; occurrence: string }
+  | { kind: 'calendar_draft'; label: string; block: CalendarBlock }
 
 /** Result of one proactive rule for the briefing date; lets the UI show what the assistant watches, not only what fired. */
 export type InsightCheck = {
@@ -137,6 +142,7 @@ export type OrchestratorReply = {
   message: string
   answer: string
   modelSafeAnswer: string
+  financeEvidence?: FinanceEvidence[]
   stylistRequest?: string
   /** Product cards (photo, price, shop) the stylist found online for this turn; added to the wishlist only in the wardrobe. */
   stylistProducts?: WardrobeProduct[]

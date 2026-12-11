@@ -36,3 +36,6 @@ export async function uploadReceipt(file: File, signal: AbortSignal): Promise<Re
   if (!response.ok || !value) throw new Error(value?.error || 'Не удалось загрузить чек.')
   return value as Receipt
 }
+
+export const draftFromPayment = (id: string, signal: AbortSignal, occurrence?: string) =>
+  financeRequest<Draft>(`/payments/${encodeURIComponent(id)}/draft`, signal, 'POST', occurrence ? { occurrence } : undefined)

@@ -119,6 +119,10 @@ void test('model configuration is explicit; private key stays in server request 
   assert.deepEqual(modelsFromEnv({}), {})
   assert.deepEqual(modelsFromEnv({ FINANCE_TEXT_MODEL: 'qwen' }), {})
   assert.deepEqual(modelsFromEnv({ FINANCE_VISION_URL: 'http://localhost:8000/v1' }), {})
+  const openRouter = { FINANCE_VISION_URL: 'https://openrouter.ai/api/v1', FINANCE_VISION_MODEL: 'vision' }
+  assert.deepEqual(modelsFromEnv(openRouter), {})
+  assert.ok(modelsFromEnv({ ...openRouter, FINANCE_VISION_API_KEY: 'test-key' }).vision)
+  assert.ok(modelsFromEnv({ ...openRouter, FINANCE_VISION_URL: 'http://localhost:8000/v1' }).vision)
   let sent = 0
   const planner = new FinanceChatPlanner({ model: 'qwen', url: 'http://localhost:8000/v1', apiKey: 'server-secret' }, async (url, options) => {
     sent++

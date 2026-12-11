@@ -7,7 +7,7 @@ import type { PlanningService } from '../planning/service.js'
 import { atLocalTime, localDate, localTime } from '../planning/time.js'
 import { TelegramError } from '../telegram/bot.js'
 import { formatMoney } from './money.js'
-import { dateSchema, FinanceError, moneySchema, moscowToday, profileSchema } from './schema.js'
+import { dateSchema, FinanceError, moneySchema, moscowToday, paymentOccurrence, profileSchema } from './schema.js'
 import type { FinanceService } from './service.js'
 import type { FinanceStore } from './store.js'
 import { TelegramApiError } from './telegram.js'
@@ -26,6 +26,17 @@ export const paymentInputSchema = z.object({
 
 const marker = (id: string) => `[finance-payment:${id}]`
 const ownsTask = (task: PlanningTask, id: string) => task.notes.split('\n').includes(marker(id))
+function scheduledAt(task: PlanningTask, payment: Payment) {
+  if (!task.due) return null
+  return task.dueHasTime ? new Date(task.due) : atLocalTime(task.due, payment.time, timeZone)
+}
+function taskOccurrence(task: PlanningTask, payment: Payment) {
+  const due = scheduledAt(task, payment)
+  return due && paymentOccurrence({ dueDate: localDate(due, timeZone), time: localTime(due, timeZone) })
+}
+function stillUnpaid(payment: Payment, occurrence: string) {
+  return payment.status === 'active' && paymentOccurrence(payment) === occurrence && payment.recordedOccurrence?.key !== occurrence
+}
 
 /** Financial obligations reuse planning tasks, while money is recorded only through an explicit draft confirmation. */
 export class PaymentService {
@@ -38,7 +49,10 @@ export class PaymentService {
     private readonly finance: FinanceService,
     private readonly planning?: PlanningService,
     private readonly options: { now?: () => Date; send?: (chatId: string, text: string) => Promise<unknown>; onError?: (message: string) => void } = {},
-  ) { this.now = options.now ?? (() => new Date()) }
+  ) {
+    this.now = options.now ?? (() => new Date())
+    if (planning) finance.syncPayment = (profileId, id) => this.syncOne(profileId, id)
+  }
 
   async list(profileId: string): Promise<Payment[]> {
     const payments = await this.store.readPayments(profileSchema.parse(profileId))
@@ -74,7 +88,7 @@ export class PaymentService {
     return this.get(profileId, id)
   }
 
-  async draft(profileId: string, id: string): Promise<Draft> {
+  async draft(profileId: string, id: string, expectedOccurrence?: string): Promise<Draft> {
     const payment = await this.get(profileSchema.parse(profileId), id)
     if (payment.status !== 'active') throw new FinanceError('Напоминание о платеже отменено', 409)
     const copied = { method: 'rule' as const, note: `Из напоминания «${payment.title}»; проверьте фактический платёж` }
@@ -90,7 +104,7 @@ export class PaymentService {
         ...(payment.accountId ? { accountId: copied } : {}),
         ...(payment.categoryId ? { categoryId: copied } : {}),
       },
-    }, 'form')
+    }, 'form', { paymentId: id, key: expectedOccurrence ?? paymentOccurrence(payment) })
   }
 
   private async get(profileId: string, id: string): Promise<Payment> {
@@ -111,56 +125,55 @@ export class PaymentService {
     })
   }
 
-  /** Cross-store recovery is idempotent: finance is committed first, then a stable task id is upserted. */
+  /** Apply committed payments to the calendar. Re-running after a partial failure finds the same completed task. */
   private async syncOne(profileId: string, id: string): Promise<void> {
-    if (!this.planning) return
+    const planning = this.planning
+    if (!planning) return
     try {
-      const payment = await this.get(profileId, id)
-      const matching = this.planning.store.tasks(profileId).filter((task) => ownsTask(task, id))
-      if (payment.status === 'cancelled') {
-        for (const task of matching) this.planning.store.deleteTask(profileId, task.id)
-        await this.markSynced(profileId, id)
-        return
-      }
-      let task = matching.filter((item) => item.status === 'open').sort((a, b) => (a.due ?? '').localeCompare(b.due ?? ''))[0]
-        ?? matching.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
-      if (!task) {
-        const existing = this.planning.store.task(profileId, `fin-payment:${id}`)
-        if (existing && !ownsTask(existing, id)) throw new FinanceError('Задача больше не принадлежит финансовому модулю', 409)
-        const at = this.now().toISOString()
-        task = this.planning.store.saveTask(profileId, {
-          ...this.taskInput(payment, id), id: `fin-payment:${id}`, completedAt: null, source: 'manual', createdAt: at, updatedAt: at,
-        })
-      }
-      // Pin older financial tasks as well; profile timezone changes must not shift Moscow payments.
-      if (task.timeZone !== timeZone) task = this.planning.store.saveTask(profileId, { ...task, timeZone, updatedAt: this.now().toISOString() })
-      const active = await this.store.transact(profileId, (data) => {
-        const current = data.payments.find((item) => item.id === id)
-        if (!current || current.status !== 'active') return false
-        current.planningTaskId = task.id
-        if (task.due) {
-          current.dueDate = task.dueHasTime ? localDate(new Date(task.due), timeZone) : task.due
-          if (task.dueHasTime) current.time = localTime(new Date(task.due), timeZone)
+      await this.store.transact(profileId, data => {
+        const payment = data.payments.find(item => item.id === id)
+        if (!payment) return
+        const matching = planning.store.tasks(profileId).filter(task => ownsTask(task, id))
+        if (payment.status === 'cancelled') {
+          for (const task of matching) planning.store.deleteTask(profileId, task.id)
+        } else {
+          const firstOpen = matching.filter(task => task.status === 'open')
+            .sort((a, b) => (a.due ?? '').localeCompare(b.due ?? ''))[0]
+          let task = firstOpen ?? matching.sort((a, b) => (b.due ?? '').localeCompare(a.due ?? ''))[0]
+          if (!task) {
+            const taskId = `fin-payment:${id}`
+            if (planning.store.task(profileId, taskId)) throw new FinanceError('Задача больше не принадлежит финансовому модулю', 409)
+            const at = this.now().toISOString()
+            task = planning.store.saveTask(profileId, {
+              ...this.taskInput(payment, id), id: taskId, completedAt: null, source: 'manual', createdAt: at, updatedAt: at,
+            })
+          }
+          // Older reminders may have been stored without a fixed time zone.
+          if (task.timeZone !== timeZone) task = planning.store.saveTask(profileId, { ...task, timeZone, updatedAt: this.now().toISOString() })
+          if (task.status === 'open' && payment.recordedOccurrence && taskOccurrence(task, payment) === payment.recordedOccurrence.key) {
+            const completed = planning.completeTask(profileId, task.id)
+            task = completed.next ?? completed.task
+          }
+          payment.planningTaskId = task.id
+          const due = scheduledAt(task, payment)
+          if (due) {
+            payment.dueDate = localDate(due, timeZone)
+            payment.time = localTime(due, timeZone)
+          }
         }
-        current.syncStatus = 'synced'; current.error = null
-        return true
+        payment.syncStatus = 'synced'
+        payment.error = null
       })
-      // Cancellation may race with a task insert in the other database. Compensate instead of reviving it.
-      if (!active) for (const candidate of this.planning.store.tasks(profileId)) if (ownsTask(candidate, id)) this.planning.store.deleteTask(profileId, candidate.id)
     } catch {
-      await this.store.transact(profileId, (data) => {
-        const payment = data.payments.find((item) => item.id === id)
-        if (payment) { payment.syncStatus = 'error'; payment.error = 'Не удалось синхронизировать напоминание с календарём. Повторим автоматически.' }
+      await this.store.transact(profileId, data => {
+        const payment = data.payments.find(item => item.id === id)
+        if (payment) {
+          payment.syncStatus = 'error'
+          payment.error = 'Не удалось синхронизировать напоминание с календарём. Повторим автоматически.'
+        }
       })
       this.options.onError?.('Не удалось синхронизировать финансовое напоминание')
     }
-  }
-
-  private async markSynced(profileId: string, id: string) {
-    await this.store.transact(profileId, (data) => {
-      const payment = data.payments.find((item) => item.id === id)
-      if (payment) { payment.syncStatus = 'synced'; payment.error = null }
-    })
   }
 
   async sync(profileId?: string): Promise<void> {
@@ -171,9 +184,9 @@ export class PaymentService {
     }
   }
 
-  private async claim(profileId: string, paymentId: string, key: string, at: string): Promise<Delivery | null> {
+  private async claim(profileId: string, paymentId: string, occurrence: string, key: string, at: string): Promise<Delivery | null> {
     return this.store.transact(profileId, (data) => {
-      if (!data.payments.some((item) => item.id === paymentId && item.status === 'active') || !data.telegram) return null
+      if (!data.payments.some((item) => item.id === paymentId && stillUnpaid(item, occurrence)) || !data.telegram) return null
       let delivery = data.paymentDeliveries.find((item) => item.date === key)
       if (delivery) {
         if (delivery.status === 'sending' && Date.parse(at) - Date.parse(delivery.updatedAt) >= 120_000) {
@@ -211,14 +224,15 @@ export class PaymentService {
           if (payment.status !== 'active' || payment.syncStatus !== 'synced') continue
           const task = this.planning.store.task(profileId, payment.planningTaskId)
           if (!task || !ownsTask(task, payment.id) || task.status !== 'open' || !task.due) continue
-          const due = task.dueHasTime ? new Date(task.due) : atLocalTime(task.due, payment.time, timeZone)
-          if (due.getTime() > now.getTime()) continue
+          const due = scheduledAt(task, payment)
+          const occurrence = taskOccurrence(task, payment)
+          if (!due || !occurrence || !stillUnpaid(payment, occurrence) || due > now) continue
           const key = `${payment.id}:${task.due}`
-          const delivery = await this.claim(profileId, payment.id, key, now.toISOString())
+          const delivery = await this.claim(profileId, payment.id, occurrence, key, now.toISOString())
           if (!delivery) continue
           const latest = await this.store.read(profileId)
-          if (!latest.telegram || !latest.payments.some((item) => item.id === payment.id && item.status === 'active')) {
-            await this.finish(profileId, delivery.id, 'failed', 'Напоминание отменено или Telegram отвязан')
+          if (!latest.telegram || !latest.payments.some(item => item.id === payment.id && stillUnpaid(item, occurrence))) {
+            await this.finish(profileId, delivery.id, 'failed', 'Платёж изменился, оплачен или Telegram отвязан')
             continue
           }
           const overdue = localDate(due, timeZone) < moscowToday(now) ? 'Просроченный платёж' : 'Напоминание о платеже'

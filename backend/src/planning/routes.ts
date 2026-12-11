@@ -7,6 +7,15 @@ import { dayRange } from './time.js'
 const profileOf = (request: FastifyRequest) => z.object({ profileId: profileIdSchema }).passthrough().parse(request.query ?? {}).profileId
 const params = (request: FastifyRequest) => z.object({ id: idSchema }).parse(request.params)
 const dateParam = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const instant = z.iso.datetime({ offset: true })
+const calendarBlockRequest = z.strictObject({
+  target: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('overdue_task'), taskId: idSchema }),
+    z.strictObject({ kind: z.literal('event_preparation'), eventId: idSchema, eventStart: instant }),
+  ]),
+  start: instant,
+  end: instant,
+})
 
 export function registerPlanningRoutes(app: FastifyInstance, service: PlanningService) {
   const base = '/api/planning'
@@ -48,6 +57,8 @@ export function registerPlanningRoutes(app: FastifyInstance, service: PlanningSe
   app.post(`${base}/assistant`, { bodyLimit: 65536 }, async (request) => service.ask(profileOf(request), request.body))
   app.get(`${base}/drafts/:id`, async request => service.draft(profileOf(request), params(request).id))
   app.post(`${base}/drafts`, async (request) => service.createDraft(profileOf(request), request.body))
+  app.post(`${base}/calendar-block/draft`, async (request) =>
+    service.createCalendarBlockDraft(profileOf(request), calendarBlockRequest.parse(request.body)))
   app.post(`${base}/drafts/:id/confirm`, { bodyLimit: 32768 }, async (request) => service.confirmDraft(profileOf(request), params(request).id, request.body ?? {}))
   app.delete(`${base}/drafts/:id`, async (request) => service.cancelDraft(profileOf(request), params(request).id))
 

@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import type { Account, AuditEntry, Delivery, Draft, DraftInput, DraftField, FieldProvenance, FinanceSnapshot, FinanceState, FinanceStats, Instrument, MarketSummary, Operation, Quote, Receipt } from '../../../shared/finance.js'
-import { draftSchema, operationSchema, FinanceError, moscowToday, dateSchema, profileSchema } from './schema.js'
+import { draftSchema, operationSchema, FinanceError, moscowToday, dateSchema, paymentOccurrence, profileSchema } from './schema.js'
 import type { FinanceStore } from './store.js'
 import { decimalRubles } from './money.js'
 import { analyzeFinance, analysisRequestSchema } from './analysis.js'
@@ -19,6 +19,7 @@ function exactKopecks(value: bigint, context: 'Остаток' | 'Сумма с�
 export class FinanceService {
   constructor(readonly store: FinanceStore, readonly market?: FinanceMarket, readonly models?: FinanceModels, readonly options: { receiptDir?: string; telegram?: boolean; botUsername?: string; now?: () => Date } = {}) {}
   chatRunner?: (profileId: string, text: string) => Promise<import('../../../shared/finance.js').AgentReply>
+  syncPayment?: (profileId: string, paymentId: string) => Promise<void>
   private now() { return this.options.now?.() || new Date() }
   private checkProfile(id: string) { return profileSchema.parse(id) }
   private async transaction<T>(id: string, action: (data: FinanceSnapshot) => T | Promise<T>) { return this.store.transact(this.checkProfile(id), action) }
@@ -82,11 +83,22 @@ export class FinanceService {
     }
     return result
   }
-  async createDraft(profileId: string, raw: unknown, source: Draft['source'] = 'form'): Promise<Draft> {
+  async createDraft(profileId: string, raw: unknown, source: Draft['source'] = 'form', occurrence?: Draft['paymentOccurrence']): Promise<Draft> {
     const input = draftSchema.parse(raw)
     return this.transaction(profileId, (data) => {
+      if (occurrence) {
+        const payment = data.payments.find(item => item.id === occurrence.paymentId)
+        if (!payment || payment.status !== 'active' || paymentOccurrence(payment) !== occurrence.key) {
+          throw new FinanceError('Срок платежа изменился. Обновите сводку.', 409)
+        }
+        if (payment.recordedOccurrence?.key === occurrence.key) throw new FinanceError('Оплата за этот срок уже записана.', 409)
+        const existing = data.drafts.find(item => item.status === 'pending'
+          && item.paymentOccurrence?.paymentId === occurrence.paymentId && item.paymentOccurrence.key === occurrence.key)
+        if (existing) return existing
+      }
       if (input.receiptId && !data.receipts.some((item) => item.id === input.receiptId)) throw new FinanceError('Чек не найден',404)
       const draft: Draft = { ...input, description: input.description || '', id: randomUUID(), revision: 0, status: 'pending', source, createdAt: this.now().toISOString(), missing: this.missing(data,input), warnings: this.warnings(data,input,input.warnings) }
+      if (occurrence) draft.paymentOccurrence = occurrence
       const method = source === 'form' ? 'manual' : source === 'receipt' ? 'receipt' : 'model'
       draft.provenance = this.fieldProvenance(input, method)
       data.drafts.push(draft); this.audit(data, draft.id, 'draft.created', null, draft); return draft
@@ -114,23 +126,41 @@ export class FinanceService {
     })
   }
   async confirmDraft(profileId: string, id: string, expectedRevision?: number): Promise<Operation> {
-    return this.transaction(profileId, (data) => {
+    const result = await this.transaction(profileId, (data) => {
       const draft = data.drafts.find((item) => item.id === id)
       if (!draft) throw new FinanceError('Черновик не найден',404)
       this.checkDraftRevision(draft, expectedRevision)
-      if (draft.status === 'confirmed') return data.operations.find((item) => item.id === draft.operationId)!
+      if (draft.status === 'confirmed') return {
+        operation: data.operations.find((item) => item.id === draft.operationId)!,
+        paymentId: draft.paymentOccurrence?.paymentId,
+      }
       if (draft.status !== 'pending') throw new FinanceError('Черновик отменён',409)
       draft.missing = this.missing(data,draft)
       if (draft.missing.length) throw new FinanceError(`Заполните: ${draft.missing.join(', ')}`)
       const input = operationSchema.parse({ kind: draft.kind, amount: draft.amount, date: draft.date, accountId: draft.accountId, destinationAccountId: draft.destinationAccountId, categoryId: draft.categoryId, description: draft.description || '' })
+      const occurrence = draft.paymentOccurrence
+      const payment = occurrence && data.payments.find(item => item.id === occurrence.paymentId)
+      if (occurrence && (!payment || payment.status !== 'active' || paymentOccurrence(payment) !== occurrence.key
+        || payment.recordedOccurrence?.key === occurrence.key)) {
+        throw new FinanceError('Срок платежа изменился или оплата уже записана. Обновите список платежей.', 409)
+      }
+      if (occurrence && input.kind !== 'expense') throw new FinanceError('Фактическую оплату можно записать только как расход.')
       if (input.kind === 'transfer') input.categoryId = null
       else input.destinationAccountId = null
       const operation: Operation = { ...input, id: randomUUID(), revision: 0, status: 'posted', receiptId: draft.receiptId, createdAt: this.now().toISOString(), updatedAt: this.now().toISOString() }
       data.operations.push(operation); this.balances(data)
+      if (payment && occurrence) {
+        payment.recordedOccurrence = { key: occurrence.key, operationId: operation.id }
+        payment.syncStatus = 'pending'
+      }
       draft.status = 'confirmed'; draft.operationId = operation.id
       if (data.telegramPendingDraftId === id) data.telegramPendingDraftId = null
-      this.audit(data,operation.id,'operation.confirmed',null,operation); return operation
+      this.audit(data,operation.id,'operation.confirmed',null,operation)
+      return { operation, paymentId: payment?.id }
     })
+    // The expense has committed. If calendar sync fails, the scheduler retries it.
+    if (result.paymentId) await this.syncPayment?.(profileId, result.paymentId).catch(() => undefined)
+    return result.operation
   }
   async cancelDraft(profileId: string, id: string) {
     return this.transaction(profileId,(data) => { const draft = data.drafts.find((item) => item.id === id); if (!draft) throw new FinanceError('Черновик не найден',404); if (draft.status === 'confirmed') throw new FinanceError('Операция уже подтверждена',409); draft.status='cancelled'; if (data.telegramPendingDraftId===id) data.telegramPendingDraftId=null; return { cancelled: true } })
@@ -149,7 +179,20 @@ export class FinanceService {
       this.balances(data); this.audit(data,id,'operation.updated',before,operation); return operation
     })
   }
-  async cancelOperation(profileId: string,id: string) { return this.transaction(profileId,(data) => { const item=data.operations.find((item)=>item.id===id); if(!item) throw new FinanceError('Операция не найдена',404); if(item.status==='posted') { const before={...item}; item.status='cancelled'; this.balances(data); item.updatedAt=this.now().toISOString(); this.audit(data,id,'operation.cancelled',before,item) } return item }) }
+  async cancelOperation(profileId: string, id: string) {
+    return this.transaction(profileId, data => {
+      const item = data.operations.find(operation => operation.id === id)
+      if (!item) throw new FinanceError('Операция не найдена', 404)
+      if (item.status === 'posted') {
+        const before = { ...item }
+        item.status = 'cancelled'; this.balances(data); item.updatedAt = this.now().toISOString()
+        const payment = data.payments.find(payment => payment.recordedOccurrence?.operationId === id)
+        if (payment) delete payment.recordedOccurrence
+        this.audit(data, id, 'operation.cancelled', before, item)
+      }
+      return item
+    })
+  }
   async history(profileId: string,id:string): Promise<AuditEntry[]> { const data=await this.store.read(this.checkProfile(profileId)); return data.audit.filter((item)=>item.entityId===id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)) }
   async analyze(profileId: string, raw: unknown) { return analyzeFinance(await this.store.read(this.checkProfile(profileId)), analysisRequestSchema.parse(raw), this.now()) }
   async stats(profileId: string, from: string, to: string): Promise<FinanceStats> {

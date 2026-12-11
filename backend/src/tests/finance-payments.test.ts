@@ -238,3 +238,42 @@ test('a failed finance acknowledgement after task insertion recovers without dup
   assert.equal((await f.payments.list('owner'))[0]!.syncStatus, 'synced')
   assert.equal(f.planning.store.tasks('owner').length, 1)
 })
+
+test('confirming a payment closes the exact calendar task, advances recurrence once and suppresses old reminders', async t => {
+  const f = fixture()
+  t.after(f.close)
+  await f.link()
+  const payment = await f.payments.create('owner', {
+    title: 'Интернет', dueDate: '2026-10-19', rrule: 'FREQ=MONTHLY;BYMONTHDAY=19',
+    amount: 120_000, accountId: 'cash', categoryId: 'home',
+  })
+  const draft = await f.payments.draft('owner', payment.id)
+  assert.equal(f.planning.task('owner', payment.planningTaskId).status, 'open')
+  const [first, retried] = await Promise.all([
+    f.finance.confirmDraft('owner', draft.id), f.finance.confirmDraft('owner', draft.id),
+  ])
+  assert.equal(first.id, retried.id)
+  assert.equal(f.planning.task('owner', payment.planningTaskId).status, 'done')
+  assert.equal((await f.payments.list('owner'))[0]!.dueDate, '2026-11-19')
+  assert.equal(f.planning.tasks('owner').filter(task => task.status === 'open').length, 1)
+  await f.payments.tick()
+  assert.equal(f.sent.length, 0)
+  f.setNow('2026-11-19T06:00:00Z')
+  await f.payments.tick()
+  assert.equal(f.sent.length, 1)
+  assert.match(f.sent[0]!.text, /2026-11-19/)
+  assert.equal((await f.finance.state('owner')).operations.length, 1)
+})
+
+test('payment confirmation rejects a draft after that scheduled occurrence was moved', async t => {
+  const f = fixture()
+  t.after(f.close)
+  const payment = await f.payments.create('owner', {
+    title: 'Интернет', dueDate: '2026-10-19', amount: 120_000, accountId: 'cash', categoryId: 'home',
+  })
+  const draft = await f.payments.draft('owner', payment.id)
+  f.planning.updateTask('owner', payment.planningTaskId, { due: '2026-10-20T06:00:00Z' })
+  await f.payments.sync('owner')
+  await assert.rejects(f.finance.confirmDraft('owner', draft.id), { statusCode: 409 })
+  assert.equal((await f.finance.state('owner')).operations.length, 0)
+})

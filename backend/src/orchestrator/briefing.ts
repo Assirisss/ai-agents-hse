@@ -71,16 +71,16 @@ export class BriefingService {
     return this.selectedBriefing(profile, this.store.settings(profile).domains, date).then(day => this.visible(day))
   }
   telegramBriefing(profile: string, date?: string) {
-    return this.selectedBriefing(profile, this.store.settings(profile).telegramDomains, date).then(day => this.visible(day))
+    return this.selectedBriefing(profile, this.store.settings(profile).telegramDomains, date, false).then(day => this.visible(day))
   }
-  private selectedBriefing(profile: string, domains: OrchestratorDomain[], requested?: string) {
+  private selectedBriefing(profile: string, domains: OrchestratorDomain[], requested?: string, includeDuplicateReview = true) {
     const now = this.now(), zone = this.timeZone(profile), date = requested ?? localDate(now, zone)
-    const key = JSON.stringify([profile, date, zone, domains])
+    const key = JSON.stringify([profile, date, zone, domains, includeDuplicateReview])
     const cached = this.cache.get(key)
     if (cached && now.getTime() >= cached.at && now.getTime() - cached.at < 60_000) return cached.value
-    const value = Promise.all(domains.map(domain => readSection(domain, this.services, { profile, date, now, zone }))).then(rows => {
+    const value = Promise.all(domains.map(domain => readSection(domain, this.services, { profile, date, now, zone, includeDuplicateReview }))).then(rows => {
       const result = { profileId: profile, date, timeZone: zone, generatedAt: now.toISOString(), greeting: greeting(wallTime(now, zone).hour),
-        sections: rows.map(row => row.snapshot), ...evaluateRules(rows, profile, date, now, zone) }
+        sections: rows.map(row => row.snapshot), ...evaluateRules(rows, profile, date, now, zone, includeDuplicateReview) }
       return { ...result, text: render(result) }
     })
     this.cache.delete(key)

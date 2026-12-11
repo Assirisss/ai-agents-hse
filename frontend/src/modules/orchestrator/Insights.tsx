@@ -36,7 +36,7 @@ export default function Insights({ insights, briefing, onAction, onFeedback, bus
           </details>
         </div>
         <div className="or-insight-actions">
-        {action && <button type="button" className="or-link" disabled={stale || (action.kind === 'ask' && busy)}
+        {action && <button type="button" className="or-link" disabled={stale || busy}
           onClick={event => onAction(insight, event.currentTarget)}>
           {stale ? 'Подсказка устарела — обновите сводку' : action.label}<Icon name={action.kind === 'ask' ? 'answer' : 'arrow'} size={14}/>
         </button>}

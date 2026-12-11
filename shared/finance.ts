@@ -8,7 +8,7 @@ export type OperationInput = { kind: OperationKind; amount: number; date: string
 export type Operation = OperationInput & { id: string; revision?: number; status: 'posted' | 'cancelled'; createdAt: string; updatedAt: string; receiptId?: string | null }
 export type DraftInput = { kind?: OperationKind | null; amount?: number | null; date?: string | null; accountId?: string | null; destinationAccountId?: string | null; categoryId?: string | null; description?: string; receiptId?: string | null; items?: ReceiptItem[]; warnings?: string[]; provenance?: Partial<Record<DraftField, FieldProvenance>> }
 /** Legacy stored drafts without revision are version 0. */
-export type Draft = DraftInput & { id: string; revision?: number; status: 'pending' | 'confirmed' | 'cancelled'; source: 'form' | 'text' | 'receipt'; createdAt: string; operationId?: string | null; missing: string[]; warnings: string[] }
+export type Draft = DraftInput & { id: string; revision?: number; status: 'pending' | 'confirmed' | 'cancelled'; source: 'form' | 'text' | 'receipt'; createdAt: string; operationId?: string | null; paymentOccurrence?: { paymentId: string; key: string }; missing: string[]; warnings: string[] }
 export type Receipt = { id: string; filename: string; mime: string; hash: string; createdAt: string; duplicate: boolean }
 export type AuditEntry = { id: string; entityId: string; action: string; before: unknown; after: unknown; createdAt: string }
 export type FinanceStats = { from: string; to: string; income: number; expense: number; net: number; previousIncome: number; previousExpense: number; expenseByCategory: { categoryId: string | null; name: string; amount: number }[] }
@@ -39,4 +39,4 @@ export type FinanceChatProgress = { message: string }
 export type FinanceChatEvent = { type: 'progress'; progress: FinanceChatProgress } | { type: 'result'; result: FinanceChatResult } | { type: 'error'; error: string; conflict?: boolean }
 export type FinanceTurn = { id: string; conversationId: string; fingerprint: string; messageId: string }
 export type PaymentInput = { title: string; amount: number | null; dueDate: string; time: string; rrule: string | null; accountId?: string | null; categoryId?: string | null }
-export type Payment = PaymentInput & { id: string; planningTaskId: string; status: 'active' | 'cancelled'; syncStatus: 'pending' | 'synced' | 'error'; error?: string | null; createdAt: string; updatedAt: string }
+export type Payment = PaymentInput & { id: string; planningTaskId: string; status: 'active' | 'cancelled'; recordedOccurrence?: { key: string; operationId: string }; syncStatus: 'pending' | 'synced' | 'error'; error?: string | null; createdAt: string; updatedAt: string }

@@ -1,6 +1,7 @@
 import type { WardrobeImportReport, WardrobePhotoType, WardrobePhotoUpload } from '../../../../shared/wardrobe-data'
 import { arrangeOutfitLayers, validateOutfit, validateWearDate } from './outfitDomain'
 import { createBrowserWardrobeRepository } from './repository'
+import { displayCopy } from './photoProcessor'
 import { isStoredPhoto } from './types'
 import type { Garment, GarmentPhoto, Outfit, StoredPhoto, WardrobePlan, WardrobeRepository, WearEvent, WishlistItem } from './types'
 import { validateGarment, validateWishlist } from './wishlistDomain'
@@ -35,7 +36,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (outage(response)) throw new Error('Сервер гардероба перезапускается. Страница откроется сама, как только он ответит.')
   if (response.status === 204) return undefined as T
   const body = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(body?.error || 'Сервер гардероба не смог выполнить запрос.')
+  if (!response.ok) throw new Error(body?.error || (response.status === 413 ? 'Фотография слишком большая.' : 'Сервер гардероба не смог выполнить запрос.'))
   return body as T
 }
 const send = <T>(url: string, method: string, body?: unknown) => request<T>(url, { method, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -58,7 +59,7 @@ async function normalized(blob: Blob): Promise<Blob> {
   } finally { bitmap.close() }
 }
 async function upload(photo: GarmentPhoto): Promise<WardrobePhotoUpload> {
-  const [display, original] = await Promise.all([normalized(photo.display), normalized(photo.original)])
+  const [display, original] = await Promise.all([normalized(await displayCopy(photo.display)), normalized(photo.original)])
   return { processing: photo.processing, display: await base64(display), displayType: display.type as WardrobePhotoType, original: await base64(original), originalType: original.type as WardrobePhotoType }
 }
 const uploadOf = (photo: Garment['photo'] | undefined) => photo && !isStoredPhoto(photo) ? upload(photo) : Promise.resolve(undefined)

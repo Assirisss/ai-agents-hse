@@ -4,6 +4,7 @@ import type { DraftInput } from '../../../shared/finance.js'
 import { PlanningService } from '../planning/service.js'
 import { PlanningStore } from '../planning/store.js'
 import { SecretBox } from '../planning/secrets.js'
+import { atLocalTime } from '../planning/time.js'
 import { FinanceChatService } from './chat.js'
 import { shiftDate } from './analysis.js'
 import { PaymentService } from './payments.js'
@@ -12,6 +13,7 @@ import { FinanceService } from './service.js'
 import { MemoryFinanceStore, type FinanceStore } from './store.js'
 
 export const DEMO_PROFILE = 'demo'
+const demoCalendarMarker = '[graphite-demo-calendar]'
 export const demoQuestions = [
   'Почему в этом месяце потратил больше?',
   'Есть ли необычные расходы?',
@@ -51,7 +53,7 @@ export async function seedFinanceDemo(store: FinanceStore, planning?: PlanningSe
     for (let index = 0; index < 5; index++) {
       const date = `${today.slice(0, 7)}-${String(1 + Math.floor(index * (Number(today.slice(8)) - 1) / 4)).padStart(2, '0')}`
       await post({ kind: 'expense', amount: 100_000 + index * 25_000, date, categoryId: 'food', description: `Продукты — покупка ${index + 1} (демо)` })
-      await post({ kind: 'expense', amount: 80_000, date, categoryId: delivery.id, description: 'Доставка еды (демо)' })
+      await post({ kind: 'expense', amount: 80_000, date, categoryId: delivery.id, description: `Доставка еды — заказ ${index + 1} (демо)` })
     }
     await post({ kind: 'expense', amount: 950_000, date: today, categoryId: 'food', description: 'Большая закупка продуктов (демо)' })
     await post({ kind: 'expense', amount: 3_000_000, date: today, categoryId: shopping.id, description: 'Покупка монитора (демо)' })
@@ -62,6 +64,7 @@ export async function seedFinanceDemo(store: FinanceStore, planning?: PlanningSe
 
     const payments = new PaymentService(memory, finance, calendar, { now: clock })
     await payments.create(DEMO_PROFILE, { title: 'Интернет (демо)', dueDate: shiftDate(today, 2), time: '09:00', amount: 120_000, accountId: card.id, categoryId: 'home' })
+    await payments.create(DEMO_PROFILE, { title: 'Абонемент (демо)', dueDate: shiftDate(today, -1), time: '09:00', amount: 80_000, accountId: card.id, categoryId: 'home' })
     const rentDate = shiftDate(today, 5)
     await payments.create(DEMO_PROFILE, { title: 'Аренда (демо)', dueDate: rentDate, time: '09:00', amount: 3_500_000, rrule: `FREQ=MONTHLY;BYMONTHDAY=${Number(rentDate.slice(8))}`, accountId: card.id, categoryId: 'home' })
 
@@ -81,9 +84,23 @@ export async function seedFinanceDemo(store: FinanceStore, planning?: PlanningSe
       return ids
     })
     if (planning) {
-      for (const task of planning.store.tasks(DEMO_PROFILE)) {
-        if (oldPaymentIds.some(id => task.notes.split('\n').includes(`[finance-payment:${id}]`))) planning.store.deleteTask(DEMO_PROFILE, task.id)
+      const tasks = planning.store.tasks(DEMO_PROFILE)
+      const events = planning.localEvents(DEMO_PROFILE)
+      const demoTasks = new Set(tasks.filter(task => task.notes === demoCalendarMarker).map(task => task.id))
+      const demoEvents = new Set(events.filter(event => event.description === demoCalendarMarker).map(event => event.id))
+      for (const event of events) {
+        const target = event.calendarBlockFor
+        if (demoEvents.has(event.id) || target?.kind === 'overdue_task' && demoTasks.has(target.taskId)
+          || target?.kind === 'event_preparation' && demoEvents.has(target.eventId)) planning.store.deleteEvent(DEMO_PROFILE, event.id)
       }
+      for (const task of tasks) {
+        if (demoTasks.has(task.id) || oldPaymentIds.some(id => task.notes.split('\n').includes(`[finance-payment:${id}]`))) planning.store.deleteTask(DEMO_PROFILE, task.id)
+      }
+      const zone = planning.settings(DEMO_PROFILE).timeZone
+      const tomorrow = shiftDate(today, 1)
+      planning.createTask(DEMO_PROFILE, { title: 'Сдать отчёт (демо)', notes: demoCalendarMarker, due: shiftDate(today, -1), durationMinutes: 45 })
+      planning.createEvent(DEMO_PROFILE, { title: 'Встреча с командой (демо)', description: demoCalendarMarker, calendarId: null,
+        start: atLocalTime(tomorrow, '14:00', zone).toISOString(), end: atLocalTime(tomorrow, '15:00', zone).toISOString() })
       await new PaymentService(store, new FinanceService(store), planning).sync(DEMO_PROFILE)
     }
     return { profileId: DEMO_PROFILE, asOf: today, operations: snapshot.operations.length, reports: snapshot.conversations.length, payments: snapshot.payments.length, watchlist: snapshot.watchlist.length }

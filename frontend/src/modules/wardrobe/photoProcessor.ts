@@ -109,3 +109,17 @@ export async function removePhotoBackground(original: Blob, signal?: AbortSignal
     }
   }
 }
+
+/** Large studio cutouts are kept as the original; the catalogue shows a lighter copy. */
+export async function displayCopy(blob: Blob, max = 900): Promise<Blob> {
+  const bitmap = await createImageBitmap(blob)
+  try {
+    const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height))
+    if (ratio === 1 && blob.size <= 6_000_000) return blob
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bitmap.width * ratio)
+    canvas.height = Math.round(bitmap.height * ratio)
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Не удалось подготовить фото')), 'image/png'))
+  } finally { bitmap.close() }
+}

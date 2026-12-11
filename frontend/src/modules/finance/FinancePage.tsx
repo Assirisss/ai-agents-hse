@@ -16,10 +16,11 @@ import './FinancePage.css'
 const tabs = [{ id: 'overview', label: 'Обзор' }, { id: 'drafts', label: 'Черновики и чеки' }, { id: 'assistant', label: 'Помощник' }, { id: 'payments', label: 'Платежи' }, { id: 'market', label: 'Активы' }, { id: 'settings', label: 'Настройки' }] as const
 type Tab = typeof tabs[number]['id']
 
-export default function FinancePage({ draftId }: { draftId?: string }) {
+export default function FinancePage({ draftId, incomingEvidence }: { draftId?: string; incomingEvidence?: FinanceEvidence }) {
   const profile = workspaceProfile()
   const [tab, setTab] = useState<Tab>(draftId ? 'drafts' : 'overview')
   const [previousDraft, setPreviousDraft] = useState(draftId)
+  const [previousEvidence, setPreviousEvidence] = useState<FinanceEvidence>()
   if (previousDraft !== draftId) {
     setPreviousDraft(draftId)
     if (draftId) setTab('drafts')
@@ -49,6 +50,11 @@ export default function FinancePage({ draftId }: { draftId?: string }) {
     setLedgerFilter(value.filter)
     setEvidence(value)
     setTab('overview')
+  }
+
+  if (previousEvidence !== incomingEvidence) {
+    setPreviousEvidence(incomingEvidence)
+    if (incomingEvidence) openEvidence(incomingEvidence)
   }
 
   useEffect(() => {

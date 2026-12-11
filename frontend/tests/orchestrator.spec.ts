@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { createApp } from '../../backend/src/app.js'
 import { FinanceChatService } from '../../backend/src/finance/chat.js'
 import { FinanceService } from '../../backend/src/finance/service.js'
+import { PaymentService } from '../../backend/src/finance/payments.js'
 import { MemoryFinanceStore } from '../../backend/src/finance/store.js'
 import { OrchestratorService } from '../../backend/src/orchestrator/agent.js'
 import { OrchestratorStore } from '../../backend/src/orchestrator/store.js'
@@ -60,3 +61,125 @@ for (const domain of ['planning', 'finance'] as const) {
     } finally { await api.close() }
   })
 }
+
+test('finance insights compare the displayed periods, open exact duplicate records and prepare a payment draft', async ({ page }) => {
+  const now = () => new Date('2026-03-31T09:00:00Z')
+  const store = new MemoryFinanceStore()
+  const planning = new PlanningService(new PlanningStore(':memory:', SecretBox.ephemeral(), now), undefined, { clock: now })
+  const finance = new FinanceService(store, undefined, undefined, { now })
+  const financeChat = new FinanceChatService(finance, undefined, now)
+  const payments = new PaymentService(store, finance, planning, { now })
+  const api = createApp(undefined, { planning, finance, financeChat, payments, now })
+  try {
+    async function post(date: string, amount: number, description: string) {
+      const draft = await finance.createDraft('demo', { kind: 'expense', date, amount, description, accountId: 'cash', categoryId: 'food' })
+      return finance.confirmDraft('demo', draft.id)
+    }
+    await post('2026-02-28', 10_000, 'Февраль')
+    await post('2026-03-28', 20_000, 'Март')
+    await post('2026-03-31', 29_900, 'Такси')
+    await post('2026-03-31', 29_900, 'Такси')
+    await post('2026-03-31', 29_900, 'Другая покупка')
+    const payment = await payments.create('demo', { title: 'Интернет', amount: 120_000, dueDate: '2026-04-02', accountId: 'cash', categoryId: 'home' })
+    const before = await finance.state('demo')
+    await page.route('**/api/**', async route => {
+      const request = route.request(), url = new URL(request.url())
+      if (!/^\/api\/(orchestrator|finance|planning)\//.test(url.pathname)) return route.fulfill({ status: 404, json: {} })
+      const payload = request.postData() ?? undefined
+      const response = await api.inject({ method: request.method() as 'GET' | 'POST',
+        url: url.pathname + url.search, payload, headers: payload ? { 'content-type': 'application/json' } : {} })
+      await route.fulfill({ status: response.statusCode, contentType: String(response.headers['content-type']), body: response.body })
+    })
+    await page.clock.setFixedTime(now())
+    await page.goto('/?section=assistant&financeProfile=demo')
+    await expect(page.locator('.or-insights').getByText('Расходы выросли на 100% к сопоставимому периоду прошлого месяца.')).toBeVisible()
+    await page.getByRole('button', { name: 'Разобрать расходы', exact: true }).click()
+    const chat = page.getByRole('dialog', { name: 'Общий ассистент' })
+    await expect(chat.getByText(/За 2026-03-01 — 2026-03-28 учтено расходов/)).toBeVisible()
+    await expect(chat.getByRole('button', { name: /Расходы 2026-03-01 — 2026-03-28 · операций: 1/ })).toBeVisible()
+    await chat.getByRole('button', { name: 'Закрыть общего ассистента' }).click()
+
+    await page.getByRole('button', { name: 'Сверить операции', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Операции · 2' })).toBeVisible()
+    await expect(page.getByText('Такси', { exact: true })).toHaveCount(2)
+    await expect(page.getByText('Другая покупка', { exact: true })).toHaveCount(0)
+    await page.goBack()
+
+    await page.getByRole('button', { name: 'Уже оплатил — подготовить черновик' }).click()
+    const panel = page.locator('.finance-panel[aria-current=true]')
+    await expect(panel.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('1200,00')
+    const after = await finance.state('demo')
+    expect(after.accounts).toEqual(before.accounts)
+    expect(after.operations).toEqual(before.operations)
+    const draftId = new URL(page.url()).searchParams.get('draftId')
+    const retry = await payments.draft('demo', payment.id, '2026-04-02T09:00')
+    expect(retry.id).toBe(draftId)
+    await panel.getByRole('button', { name: 'Подтвердить запись' }).click()
+    await expect.poll(async () => (await finance.state('demo')).operations.length).toBe(before.operations.length + 1)
+    await expect(payments.draft('demo', payment.id, '2026-04-02T09:00')).rejects.toThrow('уже записана')
+    const refreshed = await api.orchestrator.briefing('demo', undefined, true)
+    expect(refreshed.insights.some(insight => insight.rule === 'payment_soon')).toBe(false)
+  } finally { await api.close(); planning.close() }
+})
+
+test('calendar offers payment and two checked time blocks without a chat request', async ({ page }) => {
+  const now = () => new Date('2026-12-09T08:00:00Z')
+  const store = new MemoryFinanceStore()
+  const planning = new PlanningService(new PlanningStore(':memory:', SecretBox.ephemeral(), now), undefined, { clock: now })
+  const finance = new FinanceService(store, undefined, undefined, { now })
+  const payments = new PaymentService(store, finance, planning, { now })
+  const api = createApp(undefined, { planning, finance, payments, now })
+  try {
+    const task = planning.createTask('demo', { title: 'Отчёт', due: '2026-12-08', durationMinutes: 45 })
+    const meeting = planning.createEvent('demo', { title: 'Встреча с командой', start: '2026-12-09T10:00:00Z', end: '2026-12-09T11:00:00Z' })
+    const payment = await payments.create('demo', { title: 'Интернет', amount: 120_000, dueDate: '2026-12-09', time: '18:00', accountId: 'cash', categoryId: 'home' })
+    const before = await finance.state('demo')
+    await page.route('**/api/**', async route => {
+      const request = route.request(), url = new URL(request.url())
+      if (!/^\/api\/(orchestrator|finance|planning)\//.test(url.pathname)) return route.fulfill({ status: 404, json: {} })
+      const payload = request.postData() ?? undefined
+      const response = await api.inject({ method: request.method() as 'GET' | 'POST',
+        url: url.pathname + url.search, payload, headers: payload ? { 'content-type': 'application/json' } : {} })
+      await route.fulfill({ status: response.statusCode, contentType: String(response.headers['content-type']), body: response.body })
+    })
+    await page.clock.setFixedTime(now())
+    await page.goto('/?section=planning&financeProfile=demo')
+    const calendar = page.getByRole('region', { name: 'Ассистент предлагает' })
+    const taskAction = calendar.getByRole('button', { name: 'Выделить время на задачу' })
+    const prepAction = calendar.getByRole('button', { name: 'Запланировать подготовку' })
+    await expect(taskAction).toBeVisible()
+    await expect(prepAction).toBeVisible()
+    await expect(calendar.getByRole('button', { name: /Уже оплатил/ })).toBeVisible()
+    expect(planning.store.events('demo')).toEqual([meeting])
+    expect((await finance.state('demo')).drafts).toEqual(before.drafts)
+
+    await taskAction.click()
+    const draft = page.locator('.pl-draft')
+    await expect(draft.getByLabel('Название')).toHaveValue('Поработать над задачей: Отчёт')
+    expect(planning.store.events('demo')).toEqual([meeting])
+    await draft.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await expect(taskAction).toHaveCount(0)
+    expect(planning.store.task('demo', task.id)?.status).toBe('open')
+    const taskBlock = planning.store.events('demo').find(event => event.calendarBlockFor?.kind === 'overdue_task')!
+    expect(Date.parse(taskBlock.end) - Date.parse(taskBlock.start)).toBe(45 * 60_000)
+
+    await prepAction.click()
+    await expect(draft.getByLabel('Название')).toHaveValue('Подготовка: Встреча с командой')
+    expect(planning.store.events('demo')).toHaveLength(2)
+    await draft.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await expect(prepAction).toHaveCount(0)
+    const prep = planning.store.events('demo').find(event => event.calendarBlockFor?.kind === 'event_preparation')!
+    expect(Date.parse(prep.end)).toBeLessThanOrEqual(Date.parse(meeting.start))
+    expect(Date.parse(prep.start)).toBeGreaterThanOrEqual(Date.parse(taskBlock.end))
+
+    await calendar.getByRole('button', { name: /Уже оплатил/ }).click()
+    const paymentDraft = page.locator('.finance-panel[aria-current=true]')
+    await expect(paymentDraft.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('1200,00')
+    expect((await finance.state('demo')).accounts).toEqual(before.accounts)
+    await paymentDraft.getByRole('button', { name: 'Подтвердить запись' }).click()
+    await expect.poll(async () => (await finance.state('demo')).operations.length).toBe(1)
+    expect(planning.store.task('demo', payment.planningTaskId)?.status).toBe('done')
+    await page.goBack()
+    await expect(calendar.getByRole('button', { name: /Уже оплатил/ })).toHaveCount(0)
+  } finally { await api.close(); planning.close() }
+})

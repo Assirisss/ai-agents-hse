@@ -4,6 +4,7 @@ import type { SecondBrainGarment, SecondBrainImport, WardrobeWeather, WardrobeWe
 import type { DayContext } from './looks'
 import { localDate } from './outfitDomain'
 import type { Garment, WardrobeRepository } from './types'
+import { displayCopy } from './photoProcessor'
 import { API_ONLINE } from '../../apiRetry'
 
 export function addDays(date: string, days: number) {
@@ -80,20 +81,6 @@ export function useWeekContext(today: string): WeekContext {
 export async function fetchSecondBrain(signal: AbortSignal): Promise<SecondBrainImport> {
   try { return await getJson<SecondBrainImport>('/api/wardrobe/import/secondbrain', signal) }
   catch { return { configured: false, items: [] } }
-}
-
-/** Large studio cutouts are kept as the original; the catalogue shows a lighter copy. */
-export async function displayCopy(blob: Blob, max = 900): Promise<Blob> {
-  const bitmap = await createImageBitmap(blob)
-  try {
-    const ratio = Math.min(1, max / Math.max(bitmap.width, bitmap.height))
-    if (ratio === 1) return blob
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(bitmap.width * ratio)
-    canvas.height = Math.round(bitmap.height * ratio)
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Не удалось подготовить фото')), 'image/png'))
-  } finally { bitmap.close() }
 }
 
 export async function importSecondBrain(items: SecondBrainGarment[], repository: WardrobeRepository, existing: Garment[], onProgress: (done: number, total: number) => void, signal: AbortSignal) {

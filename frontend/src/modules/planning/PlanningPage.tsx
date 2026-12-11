@@ -12,6 +12,8 @@ import ConnectionsView from './ConnectionsView'
 import SettingsView from './SettingsView'
 import EventEditor from './EventEditor'
 import AssistantView, { type ChatEntry } from './AssistantView'
+import CalendarSuggestions from './CalendarSuggestions'
+import type { SectionDestination } from '../../sectionRoute'
 import './trendContext'
 import './Planning.css'
 
@@ -45,7 +47,7 @@ function OpenDraft({ id }: { id: string }) {
     : <p role="status">{message || 'Загрузка черновика…'}</p>
 }
 
-export default function PlanningPage({ draftId }: { draftId?: string }) {
+export default function PlanningPage({ draftId, onOpenSection }: { draftId?: string; onOpenSection: (destination: SectionDestination) => void }) {
   const [notice] = useState(oauthNotice)
   const [tab, setTab] = useState<Tab>(notice ? 'connections' : 'today')
   const [settings, setSettings] = useState<PlanningSettings | null>(null)
@@ -93,6 +95,7 @@ export default function PlanningPage({ draftId }: { draftId?: string }) {
       {value ? (
         <PlanningContext.Provider value={value}>
           {draftId && <OpenDraft key={draftId} id={draftId} />}
+          {tab === 'today' && <CalendarSuggestions onOpenSection={onOpenSection} />}
           <div className="pl-tabs" role="tablist" aria-label="Разделы">
             {tabs.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)}>{item.label}</button>)}
           </div>

@@ -9,6 +9,8 @@ import { MemoryFinanceStore } from '../finance/store.js'
 import { PlanningService } from '../planning/service.js'
 import { PlanningStore } from '../planning/store.js'
 import { SecretBox } from '../planning/secrets.js'
+import { createApp } from '../app.js'
+import { PaymentService } from '../finance/payments.js'
 
 test('subscription and unusual-purchase descriptions create drafts; analytical questions stay read-only', async () => {
   const finance = new FinanceService(new MemoryFinanceStore())
@@ -56,15 +58,25 @@ for (const date of ['2026-10-19T10:00:00Z', '2026-03-01T10:00:00Z']) {
       assert.ok(reports.find(item => item.analysis?.kind === 'recurring')!.analysis!.facts.filter(item => item.type === 'hypothesis').length >= 2)
       assert.ok(reports.find(item => item.analysis?.kind === 'weekly')!.analysis!.facts.some(item => /Ближайшие сохранённые напоминания/.test(item.text)))
       for (const report of reports) for (const link of report.evidence || []) for (const id of link.operationIds) assert.ok(state.operations.some(item => item.id === id))
-      assert.equal(planning.tasks('demo').filter(item => item.notes.includes('[finance-payment:')).length, 2)
+      assert.equal(planning.tasks('demo').filter(item => item.notes.includes('[finance-payment:')).length, 3)
       assert.ok((await store.read('demo')).payments.every(item => item.syncStatus === 'synced'))
-
       const oldIds = new Set(planning.tasks('demo').filter(item => item.id !== unrelated.id).map(item => item.id))
       const repeated = await seedFinanceDemo(store, planning, now())
       assert.equal(repeated.operations, first.operations)
-      assert.equal(planning.tasks('demo').length, 3)
+      assert.equal(planning.tasks('demo').length, 5)
+      assert.equal(planning.localEvents('demo').length, 1)
       assert.ok(planning.tasks('demo').every(item => !oldIds.has(item.id)))
       assert.deepEqual(await store.read('default'), before)
+
+      const payments = new PaymentService(store, finance, planning, { now })
+      const app = createApp(undefined, { finance, planning, payments, now })
+      try {
+        const briefing = await app.orchestrator.briefing('demo')
+        const rules = new Set(briefing.insights.map(item => item.rule))
+        for (const rule of ['spending_pace', 'duplicate_expenses', 'payment_soon', 'overdue_payment', 'overdue_tasks', 'event_preparation'] as const) {
+          assert.ok(rules.has(rule), rule)
+        }
+      } finally { await app.close() }
     } finally { planning.close() }
   })
 }

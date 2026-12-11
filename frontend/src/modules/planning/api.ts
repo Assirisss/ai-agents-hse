@@ -1,5 +1,5 @@
 import type {
-  Agenda, AssistantReply, AssistantTurn, CalendarAccount, DayBrief, DraftConfirmation, DraftItem, EventInput, GoogleConfig, PlanningCapabilities, PlanningDraft,
+  Agenda, AssistantReply, AssistantTurn, CalendarAccount, CalendarBlock, DayBrief, DraftConfirmation, DraftItem, EventInput, GoogleConfig, PlanningCapabilities, PlanningDraft,
   PlanningEvent, PlanningSettings, PlanningTask, SyncReport, TaskInput, TelegramLink, TelegramStatus,
 } from '../../../../shared/planning'
 import { workspaceProfile } from '../../lib/profile'
@@ -41,6 +41,7 @@ export const planningApi = {
   ask: (message: string, history: AssistantTurn[], mode: 'auto' | 'agent', signal?: AbortSignal) => request<AssistantReply>('/assistant', { method: 'POST', json: { message, history, mode }, signal }),
   draft: (id: string, signal: AbortSignal) => request<PlanningDraft>(`/drafts/${encodeURIComponent(id)}`, { signal }),
   createDraft: (text: string, options: { useAi: boolean; force?: boolean }, signal?: AbortSignal) => request<PlanningDraft>('/drafts', { method: 'POST', json: { text, useAi: options.useAi, force: Boolean(options.force) }, signal }),
+  calendarBlockDraft: (block: CalendarBlock, signal: AbortSignal) => request<PlanningDraft>('/calendar-block/draft', { method: 'POST', json: block, signal }),
   confirmDraft: (id: string, items?: DraftItem[]) => request<DraftConfirmation>(`/drafts/${id}/confirm`, { method: 'POST', json: items ? { items } : {} }),
   cancelDraft: (id: string) => request<{ deleted: boolean }>(`/drafts/${id}`, { method: 'DELETE' }),
 

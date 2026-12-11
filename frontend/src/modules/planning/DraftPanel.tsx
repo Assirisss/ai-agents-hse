@@ -86,7 +86,7 @@ export default function DraftPanel({ draft, onSaved, onCancelled, action }: { dr
             <div className="pl-spread">
               <div className="pl-kind" role="group" aria-label="Тип записи">
                 <button type="button" aria-pressed={item.kind === 'event'} onClick={() => update(index, switchKind(item, 'event', timeZone))}>Событие</button>
-                <button type="button" aria-pressed={item.kind === 'task'} onClick={() => update(index, switchKind(item, 'task', timeZone))}>Задача</button>
+                {!draft.calendarBlockFor && <button type="button" aria-pressed={item.kind === 'task'} onClick={() => update(index, switchKind(item, 'task', timeZone))}>Задача</button>}
               </div>
               <div className="pl-row">
                 {item.rrule ? <span className="pl-badge accent">↻ {ruleText(item.rrule)} <button type="button" aria-label="Убрать повторение" onClick={() => update(index, { ...item, rrule: null })}>×</button></span> : null}

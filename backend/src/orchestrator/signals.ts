@@ -1,5 +1,9 @@
 import type { BriefingFact, DomainSnapshot, OrchestratorDomain } from '../../../shared/orchestrator.js'
 import { daySummary, healthStats } from '../../../shared/health-math.mjs'
+import type { FinanceEvidence } from '../../../shared/finance.js'
+import type { CalendarSuggestion } from '../../../shared/planning.js'
+import { analysisPeriods, possibleDuplicateExpenses } from '../finance/analysis.js'
+import { moscowToday, paymentOccurrence } from '../finance/schema.js'
 import { formatMoney } from '../finance/money.js'
 import type { FinanceService } from '../finance/service.js'
 import type { PaymentService } from '../finance/payments.js'
@@ -14,8 +18,8 @@ export const titles = {
   planning: 'Дела и календарь', finance: 'Финансы', wardrobe: 'Гардероб', health: 'Спорт и питание', research: 'Исследования',
 }
 export interface SignalServices {
-  planning?: Pick<PlanningService, 'store' | 'brief' | 'ask'>
-  finance?: Pick<FinanceService, 'stats'>
+  planning?: Pick<PlanningService, 'store' | 'brief' | 'ask' | 'suggestions'>
+  finance?: Pick<FinanceService, 'stats' | 'store'>
   payments?: Pick<PaymentService, 'list'>
   health?: Pick<HealthService, 'store' | 'assist'>
   wardrobeStore?: Pick<WardrobeStore, 'garments' | 'plans' | 'outfits' | 'wears' | 'wishlist'>
@@ -28,15 +32,17 @@ export interface Signals {
   overload?: boolean
   timed?: number
   window?: { minutes: number; start: string; end: string }
+  calendarSuggestions?: CalendarSuggestion[]
   gap?: number
-  expense?: number
-  previousExpense?: number
-  payment?: { id: string; date: string; title: string }
+  spending?: { expense: number; previousExpense: number; from: string; to: string; previousFrom: string; previousTo: string }
+  duplicate?: FinanceEvidence | null
+  payment?: { id: string; date: string; title: string; amount: number | null; occurrence: string }
+  overduePayment?: Signals['payment']
   outfit?: boolean
   weather?: { rain: boolean; snow: boolean; tMin: number; tMax: number }
 }
 export type Observation = { snapshot: DomainSnapshot; signals: Signals }
-export type ReadContext = { profile: string; date: string; zone: string; now: Date }
+export type ReadContext = { profile: string; date: string; zone: string; now: Date; includeDuplicateReview?: boolean }
 
 export function within<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -73,30 +79,50 @@ function planningSignals({ planning }: SignalServices, { profile, date, zone, no
     fact('planning.overload', 'Задачи помещаются в рабочий день', day.overload ? 'нет' : 'да'))
   if (next) facts.push(fact('planning.next', 'Ближайшее событие', localTime(new Date(next.start), zone) + ' · ' + next.title))
   if (window) facts.push(fact('planning.window', 'Самое длинное свободное окно', window.start + '–' + window.end + ' · ' + window.minutes + ' мин'))
+  const suggestions = today ? planning.suggestions(profile, day, now) : []
+  for (const suggestion of suggestions) {
+    const start = new Date(suggestion.start), end = new Date(suggestion.end)
+    facts.push(fact('planning.block.' + suggestion.target.kind, suggestion.title,
+      localDate(start, zone) + ' · ' + localTime(start, zone) + '–' + localTime(end, zone)))
+  }
   const counts = [
     count && 'Событий — ' + count,
     day.tasksDue.length && 'Задач к сроку — ' + day.tasksDue.length,
     day.overdue.length && 'Просрочено — ' + day.overdue.length,
   ].filter(Boolean)
   return observation('planning', counts.length ? 'ok' : 'empty', (counts.join('. ') || 'Свободный день') + '.', facts,
-    { overdue: day.overdue.length, overload: day.overload, timed: remaining, window }, day.generatedAt)
+    { overdue: day.overdue.length, overload: day.overload, timed: remaining, window, calendarSuggestions: suggestions }, day.generatedAt)
 }
 
-async function financeSignals({ finance, payments }: SignalServices, { profile, date, zone, now }: ReadContext) {
+async function financeSignals({ finance, payments }: SignalServices, { profile, date, zone, now, includeDuplicateReview }: ReadContext) {
   if (!finance) return unavailable('finance', 'Финансовый сервис не подключён.')
   const first = date.slice(0, 7) + '-01'
   const last = addDays(first, -1)
   const previousFirst = last.slice(0, 7) + '-01'
   const previousEnd = last.slice(0, 8) + (date.slice(8) < last.slice(8) ? date.slice(8) : last.slice(8))
   const period = (previousFirst === previousEnd ? '' : '1–') + humanDate(previousEnd, false)
-  const [current, previous, obligations] = await Promise.all([
+  const comparisonDate = date < moscowToday(now) ? date : moscowToday(now)
+  const comparison = analysisPeriods({ kind: 'changes' }, comparisonDate)
+  const { period: range, previousPeriod } = comparison
+  const [current, previous, obligations, comparable, ledger] = await Promise.all([
     finance.stats(profile, first, date), finance.stats(profile, previousFirst, previousEnd), payments?.list(profile),
+    range.from === first && range.to === date ? undefined : finance.stats(profile, range.from, range.to),
+    includeDuplicateReview !== false && date === localDate(now, zone) ? finance.store.readLedger(profile) : undefined,
   ])
-  const upcoming = obligations?.filter(item => item.status === 'active').map(item => {
+  const previousComparable = previousPeriod.from === previousFirst && previousPeriod.to === previousEnd
+    ? previous : await finance.stats(profile, previousPeriod.from, previousPeriod.to)
+  const spending = { expense: (comparable ?? current).expense, previousExpense: previousComparable.expense,
+    ...range, previousFrom: previousPeriod.from, previousTo: previousPeriod.to }
+  const matches = ledger && possibleDuplicateExpenses(ledger.operations.filter(item => item.date >= addDays(comparisonDate, -6) && item.date <= comparisonDate))[0]
+  const duplicate = matches?.[0]
+  const ids = matches?.map(item => item.id) ?? []
+  const unpaid = obligations?.filter(item => item.status === 'active' && item.recordedOccurrence?.key !== paymentOccurrence(item)).map(item => {
     const due = atLocalTime(item.dueDate, item.time, 'Europe/Moscow')
-    return { ...item, dueDate: localDate(due, zone), time: localTime(due, zone) }
-  }).filter(item => item.dueDate >= date && item.dueDate <= addDays(date, 7))
+    return { ...item, occurrence: paymentOccurrence(item), dueDate: localDate(due, zone), time: localTime(due, zone) }
+  })
+  const upcoming = unpaid?.filter(item => item.dueDate >= date && item.dueDate <= addDays(date, 7))
   const nearest = upcoming?.[0]
+  const overdue = date === localDate(now, zone) ? unpaid?.find(item => item.dueDate < date) : undefined
   const facts = [
     fact('finance.income', 'Доходы с начала месяца', formatMoney(current.income)),
     fact('finance.expense', 'Расходы с начала месяца', formatMoney(current.expense)),
@@ -106,12 +132,23 @@ async function financeSignals({ finance, payments }: SignalServices, { profile, 
   if (upcoming) facts.push(fact('finance.payments', 'Предстоящие платежи (7 дней)', upcoming.length))
   for (const item of upcoming?.slice(0, 5) ?? []) facts.push(fact('finance.payment.' + item.id, item.dueDate + ' ' + item.time,
     item.title + (item.amount === null ? '' : ' · ' + formatMoney(item.amount))))
+  if (overdue) facts.push(fact('finance.payment.' + overdue.id, 'Просрочен с ' + overdue.dueDate,
+    overdue.title + (overdue.amount === null ? '' : ' · ' + formatMoney(overdue.amount))))
+  if (comparable || previousComparable !== previous) facts.push(
+    fact('finance.comparableExpense', 'Расходы за ' + range.from + ' — ' + range.to, formatMoney(spending.expense)),
+    fact('finance.comparablePreviousExpense', 'Расходы за ' + previousPeriod.from + ' — ' + previousPeriod.to, formatMoney(spending.previousExpense)),
+  )
+  if (duplicate) facts.push(fact('finance.duplicate', 'Совпавшие расходы за ' + duplicate.date,
+    `${ids.length} × ${formatMoney(duplicate.amount)} · ${duplicate.description}`))
   const totals = [
     current.income && 'доходы ' + formatMoney(current.income),
     current.expense && 'расходы ' + formatMoney(current.expense),
   ].filter(Boolean)
   return observation('finance', 'ok', 'С начала месяца ' + (totals.join(', ') || 'доходов и расходов нет') + '.',
-    facts, { expense: current.expense, previousExpense: previous.expense, payment: nearest && { id: nearest.id, date: nearest.dueDate, title: nearest.title } },
+    facts, { spending, duplicate: duplicate ? { label: 'Возможные дубли расходов', count: ids.length, operationIds: ids,
+      filter: { from: duplicate.date, to: duplicate.date, kind: 'expense', operationIds: ids } } : null,
+      payment: nearest && { ...nearest, date: nearest.dueDate },
+      overduePayment: overdue && { ...overdue, date: overdue.dueDate } },
     now.toISOString(), !payments ? 'Напоминания о платежах не подключены.' : undefined)
 }
 
