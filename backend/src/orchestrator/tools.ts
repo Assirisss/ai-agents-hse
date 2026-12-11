@@ -11,7 +11,7 @@ import { messageSchema, OrchestratorError } from './schema.js'
 import { emptyUsage } from '../llm/usage.js'
 import { diaryAnswer, diaryQuestion } from '../health/diary-question.js'
 import { localDate } from '../planning/time.js'
-import { draftIntent, healthConversation, publicLookup } from './router.js'
+import { draftIntent, healthConversation, localDocumentQuestion, publicLookup } from './router.js'
 import { titles, type SignalServices } from './signals.js'
 import type { OrchestratorStore } from './store.js'
 
@@ -38,7 +38,11 @@ const descriptions: Record<ToolName, string> = {
 export const definitions = (Object.keys(schemas) as ToolName[]).map(name => ({ name, description: descriptions[name], parameters: z.toJSONSchema(schemas[name]) }))
 export const parseAnswer = (raw: unknown) => schemas.finish.parse(raw).answer
 export function rulesArguments(domain: OrchestratorDomain, text: string) {
-  if (domain === 'research') return { question: text.slice(0, 500), ...(publicLookup(text) && { sources: ['web', 'papers'] }) }
+  if (domain === 'research') {
+    const local = localDocumentQuestion(text)
+    if (local) return { question: local.slice(0, 500), sources: ['knowledge'] }
+    return { question: text.slice(0, 500), ...(publicLookup(text) && { sources: ['web', 'papers'] }) }
+  }
   if (domain === 'planning') return { message: text, intent: draftIntent(text, domain) }
   return { message: text }
 }

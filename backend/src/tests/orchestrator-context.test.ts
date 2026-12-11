@@ -11,17 +11,18 @@ import { routeMessage } from '../orchestrator/router.js'
 import { SecretBox } from '../planning/secrets.js'
 import { PlanningService } from '../planning/service.js'
 import { PlanningStore } from '../planning/store.js'
+import type { ResearchPlanner } from '../trends/planner.js'
 import type { OrchestratorAskRequest, OrchestratorReply } from '../../../shared/orchestrator.js'
 import { conversationContext } from '../../../shared/orchestrator-display.mjs'
 
 const clock = () => new Date('2026-12-09T23:05:00Z')
 const owner = 'owner'
 
-function setup(t: TestContext, health = new HealthService(new HealthStore())) {
+function setup(t: TestContext, health = new HealthService(new HealthStore()), orchestratorPlanner?: ResearchPlanner) {
   const planning = new PlanningService(new PlanningStore(':memory:', SecretBox.ephemeral(), clock), undefined, { clock })
   const finance = new FinanceService(new MemoryFinanceStore(), undefined, undefined, { now: clock })
   const financeChat = new FinanceChatService(finance, undefined, clock)
-  const app = createApp(undefined, { now: clock, health, planning, finance, financeChat })
+  const app = createApp(undefined, { now: clock, health, planning, finance, financeChat, orchestratorPlanner })
   t.after(() => app.close())
   const conversationId = randomUUID()
   async function ask(payload: OrchestratorAskRequest, profile = owner) {
@@ -147,4 +148,27 @@ test('the common API delegates independent local research using its own clause',
   assert.doesNotMatch(reply.modelSafeAnswer, /ЛАЗУРЬ-47/)
   assert.deepEqual(reply.drafts, [])
   assert.equal(routeMessage('Покажи свободные окна и подбери одежду с учётом этих окон').requests, undefined)
+})
+
+test('auto answers an independent task list and explicit local document lookup once', async t => {
+  const next = t.mock.fn(async () => ({ content: '', calls: [] }))
+  const { app, ask, planning } = setup(t, undefined, { next })
+  planning.createTask(owner, { title: 'Проверить слайды «Маяка»', due: '2026-12-10' })
+  const document = await app.inject({ method: 'POST', url: '/api/research/knowledge/documents?profileId=' + owner, payload: {
+    profileId: owner, filename: 'mayak.txt', title: 'Памятка проекта «Маяк»',
+    content: 'Готовность демонстрации проекта «Маяк» проверяют по трём пунктам: открыть общую сводку, показать черновик встречи и открыть его после подтверждения через календарь. Сигнал готовности — ЛАЗУРЬ-47.',
+  } })
+  assert.equal(document.statusCode, 201)
+  const message = 'Покажи список открытых задач и найди в моих документах, как проверяют готовность демонстрации проекта «Маяк».'
+  const reply = await ask({ message, mode: 'auto' })
+  assert.equal(reply.route, 'rules')
+  assert.equal(next.mock.callCount(), 0)
+  assert.equal(reply.trace.usage.modelCalls, 0)
+  assert.deepEqual(reply.steps.map(({ domain, status }) => [domain, status]), [['planning', 'ok'], ['research', 'ok']])
+  assert.match(reply.answer, /Проверить слайды «Маяка»/)
+  assert.equal([...reply.answer.matchAll(/проверяют по трём пунктам/g)].length, 1)
+  assert.doesNotMatch(reply.answer, /ответ не найден|Резервный маршрут/)
+  assert.doesNotMatch(reply.modelSafeAnswer, /проверяют по трём пунктам/)
+  assert.deepEqual(reply.drafts, [])
+  assert.equal(routeMessage('Покажи открытые задачи и покажи баланс счетов').confident, false)
 })

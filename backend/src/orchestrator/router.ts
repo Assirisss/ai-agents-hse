@@ -19,7 +19,14 @@ const stems: Record<OrchestratorDomain, RegExp> = {
 }
 export function routeMessage(message: string): Routing {
   const requests = independentRequests(message)
-  if (requests) return { intent: 'ask', domains: domains.filter(domain => requests.some(item => item.domain === domain)), confident: false, requests }
+  if (requests) {
+    const selected = domains.filter(domain => requests.some(item => item.domain === domain))
+    const calendar = requests.find(request => request.domain === 'planning')
+    const research = requests.find(request => request.domain === 'research')
+    const confident = requests.length === 2 && calendar !== undefined && draftIntent(calendar.message, 'planning') === 'read' &&
+      research !== undefined && localDocumentQuestion(research.message) !== undefined
+    return { intent: 'ask', domains: selected, confident, requests }
+  }
   return routeSingleMessage(message)
 }
 
@@ -33,6 +40,7 @@ function routeSingleMessage(message: string): Routing {
     return { intent: 'ask', domains: ['finance'], confident: true }
   }
   if (publicLookup(text)) return { intent: 'ask', domains: ['research'], confident: true }
+  if (localDocumentQuestion(message)) return { intent: 'ask', domains: ['research'], confident: true }
   const selected = domains.filter(domain => stems[domain].test(text))
   // In these imperative phrases the other domain is the subject of a single action.
   if (/^(?:запланируй|добавь в календарь|schedule) (?:мне )?(?:трениров|(?:a )?workout)/u.test(text) && selected.every(d => d === 'health' || d === 'planning')) {
@@ -152,6 +160,11 @@ export function sectionRequest(message: string, section: OrchestratorDomain): Se
 export function publicLookup(text: string) {
   if (/не (?:ищи|надо искать|используй)|без (?:внешних источников|интернета)/iu.test(text)) return false
   return /(?:найди|поищи|ищи|найти|покажи|подбери)\s+(?:научные\s+)?статьи|(?:найди|поищи|ищи|проверь|посмотри|найти).*в интернете|search the web/iu.test(text)
+}
+
+export function localDocumentQuestion(message: string) {
+  if (publicLookup(message)) return undefined
+  return /^(?:пожалуйста[, ]+)?(?:найди|поищи|проверь|посмотри)\s+в\s+моих\s+документах(?:\s*[:,]\s*|\s+)(.+)$/isu.exec(message.trim())?.[1].trim() || undefined
 }
 
 // Write permission comes from the user's request, never from a model's paraphrase.
