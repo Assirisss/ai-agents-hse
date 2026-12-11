@@ -62,7 +62,7 @@ export class OpenRouterWardrobeVision implements WardrobeVision {
       const image = await normalizeVisionImage(request.image)
       const response = await this.fetcher('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
-        body: JSON.stringify({ ...(this.model.endsWith(':free') && this.model !== FREE_WARDROBE_VISION_FALLBACK ? { models: [this.model, FREE_WARDROBE_VISION_FALLBACK] } : { model: this.model }), temperature: 0, max_tokens: 2500, reasoning: { enabled: false, exclude: true }, provider: { require_parameters: true },
+        body: JSON.stringify({ ...(this.model.endsWith(':free') && this.model !== FREE_WARDROBE_VISION_FALLBACK ? { models: [this.model, FREE_WARDROBE_VISION_FALLBACK] } : { model: this.model }), temperature: 0, max_tokens: 5000, reasoning: { exclude: true }, provider: { require_parameters: true },
           messages: [{ role: 'system', content: prompt }, { role: 'user', content: [{ type: 'text', text: request.message || 'Распознай вещь для моего гардероба.' }, { type: 'image_url', image_url: { url: image } }] }],
           response_format: { type: 'json_schema', json_schema: { name: 'wardrobe_photo', strict: true, schema: z.toJSONSchema(resultSchema) } },
         }),

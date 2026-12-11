@@ -37,6 +37,11 @@ function taskOccurrence(task: PlanningTask, payment: Payment) {
 function stillUnpaid(payment: Payment, occurrence: string) {
   return payment.status === 'active' && paymentOccurrence(payment) === occurrence && payment.recordedOccurrence?.key !== occurrence
 }
+function firstPaymentTask(tasks: PlanningTask[], payment: Payment) {
+  const byOccurrence = (a: PlanningTask, b: PlanningTask) =>
+    (taskOccurrence(a, payment) ?? '').localeCompare(taskOccurrence(b, payment) ?? '')
+  return tasks.filter(task => task.status === 'open').sort(byOccurrence)[0] ?? tasks.toSorted(byOccurrence).at(-1)
+}
 
 /** Financial obligations reuse planning tasks, while money is recorded only through an explicit draft confirmation. */
 export class PaymentService {
@@ -51,7 +56,14 @@ export class PaymentService {
     private readonly options: { now?: () => Date; send?: (chatId: string, text: string) => Promise<unknown>; onError?: (message: string) => void } = {},
   ) {
     this.now = options.now ?? (() => new Date())
-    if (planning) finance.syncPayment = (profileId, id) => this.syncOne(profileId, id)
+    if (planning) {
+      finance.syncPayment = (profileId, id) => this.syncOne(profileId, id)
+      finance.calendarPaymentOccurrence = (profileId, payment) => {
+        const tasks = planning.store.tasks(profileId).filter(task => ownsTask(task, payment.id))
+        const task = firstPaymentTask(tasks, payment)
+        return task ? taskOccurrence(task, payment) : null
+      }
+    }
   }
 
   async list(profileId: string): Promise<Payment[]> {
@@ -91,6 +103,7 @@ export class PaymentService {
   async draft(profileId: string, id: string, expectedOccurrence?: string): Promise<Draft> {
     const payment = await this.get(profileSchema.parse(profileId), id)
     if (payment.status !== 'active') throw new FinanceError('Напоминание о платеже отменено', 409)
+    const occurrence = this.finance.calendarPaymentOccurrence?.(profileId, payment) ?? paymentOccurrence(payment)
     const copied = { method: 'rule' as const, note: `Из напоминания «${payment.title}»; проверьте фактический платёж` }
     // Today's date represents the prospective actual payment, not its scheduled deadline.
     return this.finance.createDraft(profileId, {
@@ -104,7 +117,7 @@ export class PaymentService {
         ...(payment.accountId ? { accountId: copied } : {}),
         ...(payment.categoryId ? { categoryId: copied } : {}),
       },
-    }, 'form', { paymentId: id, key: expectedOccurrence ?? paymentOccurrence(payment) })
+    }, 'form', { paymentId: id, key: expectedOccurrence ?? occurrence })
   }
 
   private async get(profileId: string, id: string): Promise<Payment> {
@@ -137,9 +150,24 @@ export class PaymentService {
         if (payment.status === 'cancelled') {
           for (const task of matching) planning.store.deleteTask(profileId, task.id)
         } else {
-          const firstOpen = matching.filter(task => task.status === 'open')
-            .sort((a, b) => (a.due ?? '').localeCompare(b.due ?? ''))[0]
-          let task = firstOpen ?? matching.sort((a, b) => (b.due ?? '').localeCompare(a.due ?? ''))[0]
+          // A reopened occurrence is standalone if the series already has a later task.
+          for (const key of payment.occurrencesToReopen ?? []) {
+            const existing = matching.find(task => taskOccurrence(task, payment) === key)
+            const hasLaterTask = matching.some(task => (taskOccurrence(task, payment) ?? '') > key)
+            const rrule = hasLaterTask ? null : existing?.rrule ?? payment.rrule
+            const at = this.now().toISOString()
+            const reopened = existing
+              ? { ...existing, rrule, status: 'open' as const, completedAt: null, updatedAt: at }
+              : { ...this.taskInput({ ...payment, rrule, dueDate: key.slice(0, 10), time: key.slice(11) }, id),
+                  id: `fin-payment:${id}:${key}`, source: 'manual' as const, completedAt: null, createdAt: at, updatedAt: at }
+            if (!existing && planning.store.task(profileId, reopened.id)) {
+              throw new FinanceError('Задача больше не принадлежит финансовому модулю', 409)
+            }
+            planning.store.saveTask(profileId, reopened)
+            if (existing) matching[matching.indexOf(existing)] = reopened
+            else matching.push(reopened)
+          }
+          let task = firstPaymentTask(matching, payment)
           if (!task) {
             const taskId = `fin-payment:${id}`
             if (planning.store.task(profileId, taskId)) throw new FinanceError('Задача больше не принадлежит финансовому модулю', 409)
@@ -150,17 +178,27 @@ export class PaymentService {
           }
           // Older reminders may have been stored without a fixed time zone.
           if (task.timeZone !== timeZone) task = planning.store.saveTask(profileId, { ...task, timeZone, updatedAt: this.now().toISOString() })
-          if (task.status === 'open' && payment.recordedOccurrence && taskOccurrence(task, payment) === payment.recordedOccurrence.key) {
-            const completed = planning.completeTask(profileId, task.id)
-            task = completed.next ?? completed.task
+          const recorded = payment.recordedOccurrence
+          const paid = recorded && [task, ...matching].find(candidate =>
+            candidate.status === 'open' && taskOccurrence(candidate, payment) === recorded.key)
+          if (paid) {
+            const { task: completed, next } = planning.completeTask(profileId, paid.id)
+            const remaining = matching.filter(candidate => candidate.id !== paid.id)
+            task = firstPaymentTask([...remaining, completed, ...(next ? [next] : [])], payment) ?? completed
           }
           payment.planningTaskId = task.id
           const due = scheduledAt(task, payment)
           if (due) {
             payment.dueDate = localDate(due, timeZone)
             payment.time = localTime(due, timeZone)
+            const key = paymentOccurrence(payment)
+            const draft = data.drafts.find(candidate => candidate.paymentOccurrence?.paymentId === id
+              && candidate.paymentOccurrence.key === key && data.operations.some(operation =>
+                operation.id === candidate.operationId && operation.kind === 'expense' && operation.status === 'posted'))
+            if (draft?.operationId) payment.recordedOccurrence = { key, operationId: draft.operationId }
           }
         }
+        delete payment.occurrencesToReopen
         payment.syncStatus = 'synced'
         payment.error = null
       })

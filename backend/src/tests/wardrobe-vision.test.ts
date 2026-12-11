@@ -37,7 +37,7 @@ void test('vision receives a normalized photo and schema, strips EXIF and return
   assert.equal(metadata.orientation, undefined)
   assert.ok(!JSON.stringify(reply).includes('private-test-key'))
   assert.equal((body!.response_format as { type: string }).type, 'json_schema')
-  assert.deepEqual(body!.reasoning, { enabled: false, exclude: true })
+  assert.deepEqual(body!.reasoning, { exclude: true })
 })
 
 void test('invalid or external images are rejected before any provider request', async () => {

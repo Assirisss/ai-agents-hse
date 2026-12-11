@@ -273,7 +273,54 @@ test('payment confirmation rejects a draft after that scheduled occurrence was m
   })
   const draft = await f.payments.draft('owner', payment.id)
   f.planning.updateTask('owner', payment.planningTaskId, { due: '2026-10-20T06:00:00Z' })
-  await f.payments.sync('owner')
+  await assert.rejects(f.payments.draft('owner', payment.id, draft.paymentOccurrence!.key), { statusCode: 409 })
   await assert.rejects(f.finance.confirmDraft('owner', draft.id), { statusCode: 409 })
   assert.equal((await f.finance.state('owner')).operations.length, 0)
+  assert.equal((await f.payments.draft('owner', payment.id)).paymentOccurrence?.key, '2026-10-20T09:00')
+})
+
+for (const rrule of [null, 'FREQ=MONTHLY;BYMONTHDAY=19']) {
+  test(`cancelling an expense restores its original payment occurrence (${rrule ?? 'one-off'})`, async t => {
+    const f = fixture()
+    t.after(f.close)
+    const p = await f.payments.create('owner', { title: 'Интернет', dueDate: '2026-10-19', rrule,
+      amount: 120_000, accountId: 'cash', categoryId: 'home' })
+    const draft = await f.payments.draft('owner', p.id)
+    await assert.rejects(f.finance.updateDraft('owner', draft.id, { kind: 'income' }), /только как расход/)
+    const expense = await f.finance.confirmDraft('owner', draft.id)
+    await assert.rejects(f.finance.updateOperation('owner', expense.id, {
+      amount: expense.amount, date: expense.date, description: expense.description,
+      kind: 'income', accountId: 'cash', categoryId: 'salary',
+    }, 0), { statusCode: 409 })
+    const following = (await f.payments.list('owner'))[0]!
+    await f.finance.cancelOperation('owner', expense.id)
+    await f.finance.cancelOperation('owner', expense.id)
+    assert.equal(f.planning.task('owner', p.planningTaskId).status, 'open')
+    assert.equal((await f.payments.list('owner'))[0]!.dueDate, p.dueDate)
+    const replacement = await f.payments.draft('owner', p.id)
+    assert.equal(replacement.paymentOccurrence?.key, draft.paymentOccurrence?.key)
+    await f.finance.confirmDraft('owner', replacement.id)
+    assert.equal(f.planning.task('owner', p.planningTaskId).status, 'done')
+    const current = (await f.payments.list('owner'))[0]!
+    assert.equal(current.planningTaskId, following.planningTaskId)
+    assert.equal(f.planning.tasks('owner').filter(task => task.status === 'open').length, rrule ? 1 : 0)
+    assert.equal((await f.finance.state('owner')).operations.filter(operation => operation.status === 'posted').length, 1)
+  })
+}
+
+test('cancelling an earlier payment after paying a later occurrence keeps the rest of the series', async t => {
+  const f = fixture()
+  t.after(f.close)
+  const p = await f.payments.create('owner', { title: 'Интернет', dueDate: '2026-10-19',
+    rrule: 'FREQ=MONTHLY;BYMONTHDAY=19', amount: 120_000, accountId: 'cash', categoryId: 'home' })
+  const first = await f.payments.draft('owner', p.id)
+  const firstExpense = await f.finance.confirmDraft('owner', first.id)
+  const second = await f.payments.draft('owner', p.id)
+  await f.finance.confirmDraft('owner', second.id)
+  await f.finance.cancelOperation('owner', firstExpense.id)
+  const reopened = await f.payments.draft('owner', p.id)
+  assert.equal(reopened.paymentOccurrence?.key, first.paymentOccurrence?.key)
+  await f.finance.confirmDraft('owner', reopened.id)
+  const future = f.planning.tasks('owner').filter(task => task.status === 'open')
+  assert.deepEqual(future.map(task => task.due), ['2026-12-19T06:00:00.000Z'])
 })

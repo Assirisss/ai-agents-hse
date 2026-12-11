@@ -19,6 +19,7 @@ export default function EntryEditor({ accounts, categories, initial, mode, disab
   const [baseline, setBaseline] = useState({ key: sourceKey, values: incoming })
   const [error, setError] = useState('')
   const { kind, amount, date, accountId, destinationAccountId, categoryId, description } = values
+  const paymentExpense = Boolean(initial?.paymentOccurrence) && kind === 'expense'
   const edited = comparable(values) !== comparable(baseline.values)
   const changed = baseline.key !== sourceKey
   const conflict = changed && edited && comparable(values) !== comparable(incoming)
@@ -65,7 +66,7 @@ export default function EntryEditor({ accounts, categories, initial, mode, disab
     <fieldset disabled={disabled}>
       <legend className="finance-sr-only">{mode === 'new' ? 'Новая операция' : 'Поля операции'}</legend>
       <div className="finance-fields">
-        <label>Тип<select value={kind} onChange={(event) => { setValues((current) => ({ ...current, kind: event.target.value as OperationKind | '', categoryId: '' })) }}><option value="">Выберите тип</option><option value="expense">Расход</option><option value="income">Доход</option><option value="transfer">Перевод</option></select></label>
+        <label>Тип<select value={kind} disabled={disabled || paymentExpense} onChange={(event) => { setValues((current) => ({ ...current, kind: event.target.value as OperationKind | '', categoryId: '' })) }}><option value="">Выберите тип</option><option value="expense">Расход</option><option value="income">Доход</option><option value="transfer">Перевод</option></select></label>
         <label>Сумма, ₽<input inputMode="decimal" value={amount} onChange={(event) => setField('amount', event.target.value)} maxLength={24} placeholder="0,00" /></label>
         <label>Дата<input type="date" value={date} min="1900-01-01" max="9999-12-31" onChange={(event) => setField('date', event.target.value)} /></label>
         <label>{kind === 'transfer' ? 'Со счёта' : 'Счёт'}<select value={accountId} onChange={(event) => setField('accountId', event.target.value)}><option value="">Выберите счёт</option>{activeAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}{account.archived ? ' (архив)' : ''}</option>)}</select></label>
