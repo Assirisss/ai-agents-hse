@@ -1,12 +1,9 @@
 import { z } from 'zod'
 import { readLimitedText } from '../trends/http.js'
+import { completionEnvelope, completionRequest, type CompletionInput, type CompletionOutput, type HealthCompletion } from './completion.js'
 import { HealthError } from './schema.js'
 
 export const HEALTH_MODEL = 'Qwen/Qwen3-VL-8B-Instruct'
-export type CompletionInput = { system: string; text: string; image?: string; schema: Record<string, unknown> }
-export type CompletionOutput = { text: string; model: string; promptTokens: number | null; completionTokens: number | null; delayMs: number | null; executionMs: number | null }
-export interface HealthCompletion { readonly model: string; complete(input: CompletionInput, signal: AbortSignal): Promise<CompletionOutput> }
-const envelopeSchema = z.object({ model: z.string().optional(), choices: z.array(z.object({ finish_reason: z.string().nullable().optional(), message: z.object({ content: z.string().min(1).max(40000) }) })).length(1), usage: z.object({ prompt_tokens: z.number().int().nonnegative(), completion_tokens: z.number().int().nonnegative() }).optional() })
 const pause = (signal: AbortSignal, ms: number) => new Promise<void>((resolve, reject) => {
   signal.throwIfAborted()
   const abort = () => { clearTimeout(timer); reject(signal.reason) }
@@ -42,12 +39,11 @@ export class HealthRunpodCompletion implements HealthCompletion {
     const active = AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)])
     let jobId: string | undefined, terminal = false
     try {
-      const content = input.image ? [{ type: 'text', text: input.text }, { type: 'image_url', image_url: { url: input.image } }] : input.text
       // Receive the id even if the browser disconnects during submission, then cancel it.
-      let job = await this.request('run', AbortSignal.timeout(30000), { input: { openai_route: '/v1/chat/completions', openai_input: {
-        model: this.model, messages: [{ role: 'system', content: input.system }, { role: 'user', content }], temperature: 0, max_tokens: 3000, stream: false,
-        response_format: { type: 'json_schema', json_schema: { name: 'health_draft', strict: true, schema: input.schema } },
-      } }, policy: { executionTimeout: 90000, ttl: 300000 } })
+      let job = await this.request('run', AbortSignal.timeout(30000), {
+        input: { openai_route: '/v1/chat/completions', openai_input: completionRequest(input, this.model) },
+        policy: { executionTimeout: 90000, ttl: 300000 },
+      })
       jobId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).parse(job.id)
       while (true) {
         active.throwIfAborted()
@@ -60,7 +56,7 @@ export class HealthRunpodCompletion implements HealthCompletion {
       let output: unknown = job.output
       if (Array.isArray(output) && output.length === 1) output = output[0]
       if (typeof output === 'string') output = JSON.parse(output)
-      const envelope = envelopeSchema.parse(output)
+      const envelope = completionEnvelope.parse(output)
       if (envelope.choices[0].finish_reason !== 'stop') throw new HealthError('Модель вернула незавершённый ответ. Сократите описание и повторите запрос.', 502)
       return { text: envelope.choices[0].message.content, model: envelope.model || this.model, promptTokens: envelope.usage?.prompt_tokens ?? null, completionTokens: envelope.usage?.completion_tokens ?? null, executionMs: milliseconds(job.executionTime), delayMs: milliseconds(job.delayTime) }
     } catch (error) {

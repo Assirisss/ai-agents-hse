@@ -66,7 +66,7 @@ function TraceDetails({ trace }: { trace: TurnTrace }) {
 }
 
 export default function Conversation({
-  chat, briefing, open, dialog, section, input, onInput, onAsk, onAction, onFeedback, onOpenSection, insightBusy, feedbackError, onClose,
+  chat, briefing, open, dialog, section, input, onInput, onAsk, onAction, onFeedback, onOpenSection, insightBusy, feedbackError, healthNotice, onClose,
 }: {
   chat: ReturnType<typeof useConversation>
   briefing: Briefing | null
@@ -80,6 +80,7 @@ export default function Conversation({
   onFeedback: InsightActions['onFeedback']
   insightBusy: boolean
   feedbackError: string
+  healthNotice?: string
   onOpenSection: (destination: SectionDestination) => void
   onClose: () => void
 }) {
@@ -191,8 +192,10 @@ export default function Conversation({
       </div>}
     </div>
     {feedbackError && <p className="or-error or-chat-error" role="alert">{feedbackError}</p>}
+    {healthNotice && <p className="or-provider-note" id="or-chat-health-notice">{healthNotice}</p>}
     <form className="or-composer" onSubmit={event => { event.preventDefault(); onAsk(input) }}>
       <textarea rows={2} maxLength={askLimits.message} ref={field} aria-label="Сообщение Graphite" placeholder="Напишите вопрос…" value={input}
+        aria-describedby={healthNotice ? 'or-chat-health-notice' : undefined}
         onChange={event => onInput(event.target.value)} onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()

@@ -3,6 +3,7 @@ import type { Insight } from '../../../../shared/orchestrator'
 import { askLimits, insightExpired } from '../../../../shared/orchestrator-display.mjs'
 import Sidebar, { type SectionId } from '../../components/Sidebar'
 import type { SectionDestination } from '../../sectionRoute'
+import { healthApi } from '../health/api'
 import { errorText, insightFeedback } from './api'
 import { AssistantContext } from './assistantContext'
 import Conversation from './Conversation'
@@ -26,11 +27,23 @@ export default function AssistantWorkspace({ active, onSelect, onOpenSection, ch
   const [input, setInput] = useState('')
   const [feedbackError, setFeedbackError] = useState('')
   const [draftBusy, setDraftBusy] = useState(false)
+  const [healthUsesOpenRouter, setHealthUsesOpenRouter] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const submittingDraft = useRef(false)
   const chat = useConversation()
   const summary = useBriefing(0, today || open)
   const { briefing, refresh } = summary
+  const healthNotice = healthUsesOpenRouter
+    ? 'Если для ответа о спорте или питании понадобится модель, Graphite передаст вопрос и нужные данные дневника в OpenRouter.'
+    : undefined
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void healthApi.capabilities(controller.signal).then(capabilities => {
+      if (!controller.signal.aborted) setHealthUsesOpenRouter(capabilities.ai && capabilities.provider === 'openrouter')
+    }).catch(() => undefined)
+    return () => controller.abort()
+  }, [])
 
   const openAssistant = useCallback((opener?: HTMLElement, prompt?: string) => {
     if (!dialog.current?.open && opener?.getClientRects().length) opener.focus({ preventScroll: true })
@@ -114,14 +127,14 @@ export default function AssistantWorkspace({ active, onSelect, onOpenSection, ch
             <OrchestratorPage {...summary} input={input} onInput={setInput} onAsk={submit}
               onOpenSection={openSection} onAction={actOnInsight} onFeedback={feedback} feedbackError={feedbackError}
               busy={!!chat.pending || draftBusy} pending={!!chat.pending} onOpenChat={openAssistant}
-              hasConversation={chat.turns.length > 0}/>
+              hasConversation={chat.turns.length > 0} healthNotice={healthNotice}/>
           </div>
         </Activity>
         {children}
       </main>
     </AssistantContext.Provider>
     <Conversation chat={chat} briefing={briefing} open={open} dialog={dialog} section={section}
-      input={input} onInput={setInput} onAsk={submit} onOpenSection={openSection}
+      input={input} onInput={setInput} onAsk={submit} onOpenSection={openSection} healthNotice={healthNotice}
       feedbackError={feedbackError} onAction={actOnInsight} onFeedback={feedback} insightBusy={draftBusy} onClose={closeAssistant}/>
   </div>
 }

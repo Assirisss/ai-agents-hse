@@ -7,10 +7,11 @@ import { DatabaseSync } from 'node:sqlite'
 import sharp from 'sharp'
 import { HealthStore } from '../health/store.js'
 import { HealthService } from '../health/service.js'
-import { RunpodHealthAssistant } from '../health/ai.js'
+import { StructuredHealthAssistant } from '../health/ai.js'
 import { healthAiConfiguration } from '../health/config.js'
 import { progressFacts } from '../health/progress.js'
-import { HealthRunpodCompletion, type CompletionInput, type HealthCompletion } from '../health/runpod.js'
+import type { CompletionInput, HealthCompletion } from '../health/completion.js'
+import { HealthRunpodCompletion } from '../health/runpod.js'
 import { createApp } from '../app.js'
 
 const date = '2026-10-19'
@@ -20,7 +21,7 @@ const workout = { ...base, workout: { name: 'Тренировка', location: 'g
 const input = { text: 'Жим 1×10, вес не указан', date }
 const output = (text: string) => ({ text, model: 'test-vl', promptTokens: 50, completionTokens: 20, executionMs: 100, delayMs: 10 })
 const completion = (value: unknown, inspect?: (input: CompletionInput) => void): HealthCompletion => ({ model: 'test-vl', async complete(input) { inspect?.(input); return output(JSON.stringify(value)) } })
-const service = (value: unknown, inspect?: (input: CompletionInput) => void, limit = 100) => new HealthService(new HealthStore(), new RunpodHealthAssistant(completion(value, inspect)), limit)
+const service = (value: unknown, inspect?: (input: CompletionInput) => void, limit = 100) => new HealthService(new HealthStore(), new StructuredHealthAssistant(completion(value, inspect), 'runpod'), limit)
 const signal = () => new AbortController().signal
 const png = async () => `data:image/png;base64,${(await sharp({ create: { width: 20, height: 10, channels: 3, background: 'red' } }).png().toBuffer()).toString('base64')}`
 
@@ -135,10 +136,10 @@ void test('progress uses computed data, omits private notes, and rejects unsuppo
 })
 void test('quota persists on reopen and cannot be bypassed with another profile', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sport-ai-')), path = join(dir, 'health.sqlite')
-  let s = new HealthService(new HealthStore(path), new RunpodHealthAssistant(completion(workout)), 1)
+  let s = new HealthService(new HealthStore(path), new StructuredHealthAssistant(completion(workout), 'runpod'), 1)
   try {
     await s.assist('default', 'parse-workout', input, signal())
-    s.close(); s = new HealthService(new HealthStore(path), new RunpodHealthAssistant(completion(workout)), 1)
+    s.close(); s = new HealthService(new HealthStore(path), new StructuredHealthAssistant(completion(workout), 'runpod'), 1)
     await assert.rejects(s.assist('other', 'parse-workout', input, signal()), /лимит/)
     assert.equal(s.capabilities().monthlyRequests.used, 1)
     s.store.reserveAiRequest(1, '2027-01')
@@ -173,7 +174,7 @@ void test('concurrent submissions are rejected and failed provider calls consume
   let started!: () => void
   const startedPromise = new Promise<void>(resolve => { started = resolve })
   const provider: HealthCompletion = { model: 'test', async complete(_input, active) { started(); return new Promise((_resolve, reject) => active.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })) } }
-  const s = new HealthService(new HealthStore(), new RunpodHealthAssistant(provider))
+  const s = new HealthService(new HealthStore(), new StructuredHealthAssistant(provider, 'runpod'))
   const controller = new AbortController()
   try {
     const pending = s.assist('default', 'parse-workout', input, controller.signal)

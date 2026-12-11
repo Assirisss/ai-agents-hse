@@ -5,6 +5,7 @@ import { mealNutrition, shiftDate } from '../../../shared/health-math.mjs'
 import type { ResearchService } from '../research/service.js'
 import { coachTools, coachRequestSchema, parseCoachCall } from './coach-schema.js'
 import { dayText } from './diary-question.js'
+import { openRouterHealthError } from './openrouter.js'
 import { progressExplanation } from './progress.js'
 import { HealthError } from './schema.js'
 import type { AgentMessage, ResearchPlanner } from '../trends/planner.js'
@@ -95,13 +96,16 @@ export class HealthCoach {
         const response = await planner.next(messages, available, active).catch(error => {
           active.throwIfAborted()
           if (error instanceof HealthError) throw error
+          if (planner.provider === 'openrouter') throw openRouterHealthError(error)
           throw new HealthError(error instanceof ModelError ? error.message : 'Не удалось получить ответ спортивной модели.', 503)
         })
         active.throwIfAborted()
         addUsage(response.usage ?? { promptTokens: null, completionTokens: null })
         const [call] = response.calls
         if (response.calls.length !== 1 || !call?.id || !available.some(tool => tool.name === call.name)) {
-          throw new HealthError('Тренер не вернул один допустимый вызов функции. Проверьте поддержку инструментов на спортивном endpoint.', 502)
+          throw new HealthError(planner.provider === 'openrouter'
+            ? 'Модель OpenRouter не вернула один допустимый вызов функции. Проверьте поддержку инструментов у HEALTH_OPENROUTER_MODEL.'
+            : 'Тренер не вернул один допустимый вызов функции. Проверьте поддержку инструментов на спортивном endpoint.', 502)
         }
         let action: ReturnType<typeof parseCoachCall>
         try {

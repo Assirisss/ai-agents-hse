@@ -4,17 +4,17 @@ import type { Exercise, HealthAiInput, HealthAiWorkout, Product, Workout } from 
 import { normalizeAiWorkoutEntry } from '../../../shared/health-ai-workout.mjs'
 import { HealthStore } from '../health/store.js'
 import { HealthService } from '../health/service.js'
-import { RunpodHealthAssistant } from '../health/ai.js'
+import { StructuredHealthAssistant } from '../health/ai.js'
 import { progressExplanation, selectProgressInsights } from '../health/progress.js'
 
 const date = '2026-10-19'
 const input: Extract<HealthAiInput, { operation: 'explain-progress' }> = { operation: 'explain-progress', to: date, days: 7 }
 const entry: HealthAiWorkout['entries'][number] = { exerciseId: 'walking', name: 'Ошибочное имя', kind: 'strength', bodyweight: true, sets: [{ reps: 10, weight: null }], minutes: 20, distanceKm: null }
 function setup(reply: unknown, inspect?: (text: string) => void) {
-  return new HealthService(new HealthStore(), new RunpodHealthAssistant({ model: 'fixture', async complete(request) {
+  return new HealthService(new HealthStore(), new StructuredHealthAssistant({ model: 'fixture', async complete(request) {
     inspect?.(request.text)
     return { text: JSON.stringify(reply), model: 'fixture', promptTokens: 1, completionTokens: 1, executionMs: 1, delayMs: 0 }
-  } }))
+  } }, 'runpod'))
 }
 const workoutReply = (entries: HealthAiWorkout['entries']) => ({ message: '', questions: [], warnings: [], workout: { name: 'Тест', location: 'home', entries } })
 

@@ -15,6 +15,10 @@ import type { HealthState } from '../../shared/health'
 
 const assistantName = 'Агент Graphite'
 const noUsage = { modelCalls: 0, promptTokens: null, completionTokens: null, costUsd: null }
+const openRouterSport = {
+  ai: true, photoAttachments: true, provider: 'openrouter', model: 'test/sport-model', aiUnavailable: null,
+  monthlyRequests: { used: 0, limit: 100 },
+}
 
 function streamedReply(message: string, answer: string, drafts: OrchestratorReply['drafts'] = []) {
   const reply: OrchestratorReply = {
@@ -101,6 +105,7 @@ test('the first question on Today opens a health draft and can reopen it after r
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url())
     if (url.pathname === '/api/sport/state') return route.fulfill({ json: state })
+    if (url.pathname === '/api/sport/capabilities') return route.fulfill({ json: openRouterSport })
     if (url.pathname.startsWith('/api/sport/agent/drafts/')) {
       visitedDrafts.push(url.pathname.split('/').at(-1)!)
       expect(url.searchParams.get('profileId')).toBe('demo')
@@ -116,9 +121,12 @@ test('the first question on Today opens a health draft and can reopen it after r
     return route.fulfill({ status: 503, json: { error: 'Изолированная проверка' } })
   })
   await page.goto('/?section=assistant&financeProfile=demo')
-  await page.getByRole('textbox', { name: 'Первый вопрос Graphite' }).fill('Запланируй прогулку на вечер')
+  const question = page.getByRole('textbox', { name: 'Первый вопрос Graphite' })
+  await expect(question).toHaveAccessibleDescription(/Graphite передаст вопрос и нужные данные дневника в OpenRouter/)
+  await question.fill('Запланируй прогулку на вечер')
   await page.getByRole('button', { name: 'Спросить Graphite' }).click()
   const chat = page.getByRole('dialog', { name: assistantName })
+  await expect(chat.getByRole('textbox', { name: 'Сообщение Graphite' })).toHaveAccessibleDescription(/данные дневника в OpenRouter/)
   const draftLink = chat.getByRole('button', { name: /Открыть черновик в разделе/ })
   await draftLink.click()
   expect(new URL(page.url()).searchParams.get('draftId')).toBe(draft.id)
@@ -131,6 +139,11 @@ test('the first question on Today opens a health draft and can reopen it after r
   await draftLink.click()
   await expect(sheet.getByRole('heading', { name: draft.workout.name })).toBeVisible()
   expect(visitedDrafts.every(id => id === draft.id)).toBe(true)
+  await sheet.getByRole('button', { name: 'Закрыть' }).click()
+  await page.getByRole('button', { name: 'Разобрать фото еды' }).click()
+  const photo = page.getByRole('dialog', { name: 'Разбор фото еды' })
+  await expect(photo.getByText('Модель через OpenRouter · test/sport-model')).toBeVisible()
+  await expect(photo.getByRole('textbox', { name: 'Уточнение к фото' })).toHaveAccessibleDescription(/фото и уточнения передаются в OpenRouter/)
 })
 
 test('the mobile workspace gives demo users one agent and never reads the personal wardrobe', async ({ page }) => {

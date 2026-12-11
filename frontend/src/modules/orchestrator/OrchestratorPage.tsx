@@ -36,7 +36,7 @@ const starters = ['Что у меня сегодня?', 'На что ушло б
 
 export default function OrchestratorPage({
   onOpenSection, briefing, settings, loading, error, refresh, input, onInput, onAsk, onOpenChat,
-  pending, hasConversation, onAction, onFeedback, busy, feedbackError,
+  pending, hasConversation, onAction, onFeedback, busy, feedbackError, healthNotice,
 }: Props & ReturnType<typeof useBriefing> & InsightActions & {
   input: string
   onInput: (value: string) => void
@@ -45,6 +45,7 @@ export default function OrchestratorPage({
   pending: boolean
   hasConversation: boolean
   feedbackError: string
+  healthNotice?: string
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   // Re-render at minute boundaries so a page left open across local midnight disables yesterday's actions.
@@ -86,7 +87,8 @@ export default function OrchestratorPage({
         onAsk(input)
       }}>
         <textarea rows={1} aria-label="Первый вопрос Graphite" value={input} maxLength={askLimits.message}
-          readOnly={pending} placeholder="Спросите о делах, деньгах, тренировке или образе…"
+          aria-describedby={healthNotice ? 'or-first-health-notice' : undefined}
+          readOnly={pending} placeholder="Задайте вопрос…"
           onChange={event => onInput(event.target.value)} onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
@@ -97,6 +99,7 @@ export default function OrchestratorPage({
           <Icon name="send" size={20}/>
         </button>
       </form>
+      {healthNotice && <p className="or-provider-note" id="or-first-health-notice">{healthNotice}</p>}
       <div className="or-starters" role="group" aria-label="С чего начать">
         {starters.map(prompt => <button key={prompt} type="button" disabled={pending} onClick={event => onAsk(prompt, event.currentTarget)}>{prompt}</button>)}
       </div>

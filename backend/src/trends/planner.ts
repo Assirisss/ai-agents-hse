@@ -50,9 +50,10 @@ export class OpenRouterPlanner implements ResearchPlanner {
   submissions = 0
   private selectedFreeModel?: string
   private pinFreeModel = false
-  constructor(private apiKey: string, private model = 'openrouter/free', private fetcher: typeof fetch = fetch) {}
+  constructor(private apiKey: string, private model = 'openrouter/free', private fetcher: typeof fetch = fetch,
+    private readonly options: { requireToolCall?: boolean } = {}) {}
   forRun(): ResearchPlanner {
-    const planner = new OpenRouterPlanner(this.apiKey, this.model, this.fetcher)
+    const planner = new OpenRouterPlanner(this.apiKey, this.model, this.fetcher, this.options)
     planner.pinFreeModel = true
     return planner
   }
@@ -61,20 +62,24 @@ export class OpenRouterPlanner implements ResearchPlanner {
       ? { role: 'tool', tool_call_id: message.tool_call_id, content: message.content }
       : { role: message.role, content: message.content, ...(message.tool_calls?.length ? { tool_calls: message.tool_calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.function.name, arguments: typeof call.function.arguments === 'string' ? call.function.arguments : JSON.stringify(call.function.arguments) } })) } : {}) })
     const model = this.selectedFreeModel || this.model
+    const { requireToolCall } = this.options
     const send = (compat: boolean) => {
       this.submissions++
       return this.fetcher('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
+      method: 'POST', ...(requireToolCall && { redirect: 'error' as const }), signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}`, 'X-OpenRouter-Title': 'AI Agents HSE - Trend research' },
       // Some models (e.g. Claude Haiku 5.5) reject temperature and forced tool_choice; compat mode drops both.
-      body: JSON.stringify({ model, messages: transport, tools: tools.map((tool) => ({ type: 'function', function: tool })), ...(compat ? {} : { temperature: 0,
+      body: JSON.stringify({ model, messages: transport, tools: tools.map((tool) => ({ type: 'function', function: tool })), ...(requireToolCall
+        ? { temperature: 0, tool_choice: 'required' }
+        : compat ? {} : { temperature: 0,
         tool_choice: tools.length === 1 && ['finish_research', 'finish_chat'].includes(tools[0].name)
-          ? { type: 'function', function: { name: tools[0].name } } : 'auto' }), max_tokens: tools.some((tool) => tool.name.startsWith('finish_')) ? 4000 : 1800, provider: { require_parameters: true } }),
+          ? { type: 'function', function: { name: tools[0].name } } : 'auto' }), max_tokens: tools.some((tool) => tool.name.startsWith('finish_')) ? 4000 : 1800,
+        provider: { require_parameters: true, ...(requireToolCall && { allow_fallbacks: false }) } }),
     })
     }
     const compat = compatModels.has(model)
     let response = await send(compat)
-    if (response.status === 404 && !compat) {
+    if (response.status === 404 && !compat && !requireToolCall) {
       const text = await readLimitedText(response, 16000).catch(() => '')
       if (text.includes('Filter by Parameters')) { compatModels.add(model); response = await send(true) }
       else response = new Response(null, { status: 404 })

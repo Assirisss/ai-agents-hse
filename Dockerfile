@@ -1,7 +1,8 @@
 FROM node:24-bookworm-slim AS backend-build
 WORKDIR /app/backend
 COPY backend/package.json backend/package-lock.json ./
-RUN npm ci
+# Research embeddings run on CPU, which ships with onnxruntime-node.
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci
 COPY shared/ /app/shared/
 COPY backend/tsconfig.json ./
 COPY backend/src/ ./src/
