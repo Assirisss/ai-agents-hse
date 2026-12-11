@@ -96,6 +96,8 @@ export type OrchestratorAskRequest = {
   /** Last messages of the website transcript, at most 12. */
   history?: OrchestratorHistoryMessage[]
   conversationId?: string
+  /** Section where the general assistant was opened, used when the request has no explicit topic. */
+  section?: OrchestratorDomain
   pendingDrafts?: { domain: 'planning' | 'finance' | 'health'; id: string }[]
   /** rules routes without the coordinator model. A section may still use its model. */
   mode?: 'auto' | 'rules'

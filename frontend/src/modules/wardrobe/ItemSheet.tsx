@@ -46,7 +46,7 @@ function SheetContent({ item, onClose }: { item: Garment; onClose: () => void })
         {looks.length ? <div className="w-sheet-looks">{looks.slice(0, 6).map(outfit => <button key={outfit.id} className="w-sheet-look" onClick={() => { onClose(); s.openEditor({ outfit }) }}><span className="w-stage"><Board layers={outfit.layers} garments={s.garments} variant="mini" animate={false} /></span>{outfit.name}</button>)}</div> : <p className="w-faint w-sheet-notes">Пока ни в одном образе.</p>}
         <div className="w-sheet-actions">
           <button className="w-btn w-btn-primary" onClick={() => lookWith(item)}><span>✦</span>Собрать образ с этим</button>
-          <button className="w-btn w-btn-ghost" onClick={() => { onClose(); s.openStylist(`С чем лучше носить «${item.name}»? Предложи образ из моих вещей.`) }}>Спросить стилиста</button>
+          <button className="w-btn w-btn-ghost" onClick={event => s.askAssistant(event.currentTarget, `С чем лучше носить «${item.name}»? Предложи образ из моих вещей.`)}>Спросить Graphite</button>
           <div className="w-row-split">
             <button className="w-btn w-btn-ghost w-btn-sm" onClick={() => setEditing(true)}>Изменить</button>
             {confirm ? <span className="w-confirm">Удалить вещь? История выходов сохранится. <button className="w-link w-link--danger" onClick={() => { void s.removeGarment(item.id); onClose() }}>Удалить</button> <button className="w-link" onClick={() => setConfirm(false)}>Отмена</button></span>

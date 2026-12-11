@@ -13,6 +13,7 @@ import { WardrobeContext } from './store'
 import type { AddRequest, EditorRequest, WardrobeStore } from './store'
 import StylistDrawer, { type StylistPrompt } from './StylistDrawer'
 import type { WardrobeProduct } from '../../../../shared/wardrobe-agent'
+import { useOpenAssistant } from '../orchestrator/assistantContext'
 import TodayView from './TodayView'
 import type { Garment, Outfit, WardrobePlan, WardrobeRepository, WearEvent, WishlistItem } from './types'
 import { Icon, Toasts, plural, useToasts } from './ui'
@@ -24,6 +25,7 @@ type Segment = 'items' | 'wish' | 'stats'
 const TABS: [View, string][] = [['today', 'Сегодня'], ['closet', 'Вещи'], ['looks', 'Образы']]
 
 export default function WardrobePage({ repository = serverWardrobeRepository, stylistRequest }: { repository?: WardrobeRepository; stylistRequest?: StylistPrompt } = {}) {
+  const openAssistant = useOpenAssistant()
   const today = useLocalDate()
   const week = useWeekContext(today)
   const { toasts, push, dismiss } = useToasts()
@@ -94,8 +96,7 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
   const closeAll = useCallback(() => { setItemId(null); setStylistOpen(false) }, [])
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setItemId(null); setStylistOpen(open => !open) }
-      else if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !document.getElementById('or-chat')?.hasAttribute('open')) {
         if (editor) setEditor(null)
         else if (add) setAdd(null)
         else closeAll()
@@ -124,7 +125,10 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
     openItem: id => { setStylistOpen(false); setItemId(id) },
     openEditor: request => { setItemId(null); setEditor(request) },
     openAdd: request => setAdd(request ?? {}),
-    openStylist,
+    askAssistant: (opener, text) => {
+      if (openAssistant) openAssistant(opener, text)
+      else openStylist(text)
+    },
     setView: (next, nextSegment) => { setViewState(next); if (nextSegment) setSegment(nextSegment) },
 
     async ensureOutfit(name, ids, notes = '', favorite) {
@@ -211,20 +215,21 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
   return <WardrobeContext.Provider value={store}>
     <section className="w-root" aria-labelledby="wardrobe-title">
       <header className="w-head">
-        <div className="w-title"><span className="w-kicker">Личное пространство · Graphite</span><h1 className="w-display" id="wardrobe-title">Гардероб</h1></div>
+        <div className="w-title"><h1 className="w-display" id="wardrobe-title">Гардероб</h1></div>
         <nav className="w-tabs" role="tablist" aria-label="Разделы гардероба">
           {TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={view === id ? 'is-on' : ''} onClick={() => setViewState(id)}>{label}</button>)}
         </nav>
-        <div className="w-actions"><button className="w-btn w-btn-ghost" disabled={loading || !!loadError} onClick={() => setAdd({})}><Icon name="plus" />Добавить вещи</button></div>
+        <div className="w-actions">
+          <button className="w-btn w-btn-ghost" disabled={loading || !!loadError} aria-expanded={stylistOpen}
+            onClick={() => openStylist()}><Icon name="image" />Подбор и фото</button>
+          <button className="w-btn w-btn-ghost" disabled={loading || !!loadError} onClick={() => setAdd({})}><Icon name="plus" />Добавить вещи</button>
+        </div>
       </header>
 
       {loading ? <div className="w-empty"><span className="w-kicker">Открываю гардероб…</span></div>
         : loadError ? <div className="w-empty"><h2 className="w-display">Гардероб не открылся</h2><p>{loadError}</p><p className="w-kicker">Пробую снова каждые 10 секунд</p></div>
         : view === 'today' ? <TodayView key={today} /> : view === 'closet' ? <ClosetView segment={segment} onSegment={setSegment} /> : <LooksView />}
 
-      <button className="w-orb" onClick={() => { setItemId(null); setStylistOpen(open => !open) }} aria-label="Открыть стилиста" aria-expanded={stylistOpen}>
-        <span className="w-orb-spark">✦</span><span className="w-orb-text">Спросить стилиста</span><kbd>⌘K</kbd>
-      </button>
       <div className={`w-scrim ${itemId || stylistOpen ? 'is-on' : ''}`} onClick={closeAll} />
       <ItemSheet id={itemId} onClose={() => setItemId(null)} />
       <StylistDrawer open={stylistOpen} prompt={prompt} onClose={() => setStylistOpen(false)} />

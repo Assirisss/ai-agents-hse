@@ -11,14 +11,14 @@ import TasksView from './TasksView'
 import ConnectionsView from './ConnectionsView'
 import SettingsView from './SettingsView'
 import EventEditor from './EventEditor'
-import AssistantView, { type ChatEntry } from './AssistantView'
 import CalendarSuggestions from './CalendarSuggestions'
+import { useOpenAssistant } from '../orchestrator/assistantContext'
 import type { SectionDestination } from '../../sectionRoute'
 import './trendContext'
 import './Planning.css'
 
 const tabs = [
-  { id: 'today', label: 'Сегодня' }, { id: 'week', label: 'Неделя' }, { id: 'tasks', label: 'Задачи' }, { id: 'assistant', label: 'Ассистент' },
+  { id: 'today', label: 'Сегодня' }, { id: 'week', label: 'Неделя' }, { id: 'tasks', label: 'Задачи' },
   { id: 'connections', label: 'Подключения' }, { id: 'settings', label: 'Настройки' },
 ] as const
 type Tab = typeof tabs[number]['id']
@@ -57,7 +57,7 @@ export default function PlanningPage({ draftId, onOpenSection }: { draftId?: str
   const [error, setError] = useState('')
   const [editor, setEditor] = useState<EditorTarget | null>(null)
   const [clock, setClock] = useState(() => Date.now())
-  const [chat, setChat] = useState<ChatEntry[]>([])
+  const openAssistant = useOpenAssistant()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -85,10 +85,11 @@ export default function PlanningPage({ draftId, onOpenSection }: { draftId?: str
     <>
       <header className="pl-header">
         <div>
-          <p className="eyebrow">Рабочее пространство</p>
           <h1 className="screen-title">Дела и календарь</h1>
           <p className="body-2">События, задачи и обязательства. Синхронизация с Google и Яндексом, план на день и напоминания в Telegram.</p>
         </div>
+        {openAssistant && <button className="or-button" type="button" aria-haspopup="dialog"
+          onClick={event => openAssistant(event.currentTarget)}>Спросить Graphite</button>}
       </header>
       {notice ? <p className={`pl-notice ${notice.tone}`} role="status">{notice.text}</p> : null}
       {error && !settings ? <p className="pl-notice error" role="alert">{error}. Запустите backend: <code className="pl-code">cd backend && npm run dev</code></p> : null}
@@ -104,7 +105,6 @@ export default function PlanningPage({ draftId, onOpenSection }: { draftId?: str
             {tab === 'today' ? <TodayView /> : null}
             {tab === 'week' ? <WeekView /> : null}
             {tab === 'tasks' ? <TasksView /> : null}
-            {tab === 'assistant' ? <AssistantView chat={chat} setChat={setChat} /> : null}
             {tab === 'connections' ? <ConnectionsView /> : null}
             {tab === 'settings' ? <SettingsView key={revision} /> : null}
           </div>

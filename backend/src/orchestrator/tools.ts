@@ -9,8 +9,9 @@ import type { WardrobeProduct } from '../../../shared/wardrobe-agent.js'
 import { requestFields, questionSchema } from '../research/schema.js'
 import { messageSchema, OrchestratorError } from './schema.js'
 import { emptyUsage } from '../llm/usage.js'
-import { todayInZone } from '../../../shared/health-math.mjs'
-import { draftIntent, publicLookup } from './router.js'
+import { diaryAnswer, diaryQuestion } from '../health/diary-question.js'
+import { localDate } from '../planning/time.js'
+import { draftIntent, healthConversation, publicLookup } from './router.js'
 import { titles, type SignalServices } from './signals.js'
 import type { OrchestratorStore } from './store.js'
 
@@ -45,7 +46,7 @@ export interface AgentServices extends SignalServices {
   financeChat?: Pick<FinanceChatService, 'create' | 'get' | 'send' | 'pendingDraft'>
   stylist?: Pick<WardrobeAgentService, 'chat'>
 }
-export type ToolContext = { original: string; conversationId?: string; healthDraftId?: string; profile: string; date: string; signal: AbortSignal; history: OrchestratorAskRequest['history'];
+export type ToolContext = { original: string; routedMessage: string; conversationId?: string; healthDraftId?: string; profile: string; date: string; now: Date; signal: AbortSignal; history: OrchestratorAskRequest['history'];
   briefing: () => Promise<Briefing>; store: OrchestratorStore; services: AgentServices }
 /** The user explicitly asks for something outside the closet: web trends, shopping, product photos. */
 export const wantsTrends = (text: string) =>
@@ -129,8 +130,11 @@ export async function executeTool(name: Exclude<ToolName, 'finish'>, raw: unknow
       schemas[name].parse(raw)
       const health = required(services.health, 'health')
       const settings = health.store.settings(profile)
+      const today = settings ? localDate(context.now, settings.timeZone) : date
+      const question = diaryQuestion(context.routedMessage)
+      if (question) return { text: diaryAnswer(health.store.state(profile), question, today), usage: emptyUsage(), privateResearch: true }
       const result = await health.coach.chat(profile, {
-        message: context.original, date: settings ? todayInZone(settings.timeZone) : date, history: history ?? [],
+        message: context.original, date: today, history: healthConversation(history),
         draftId: context.healthDraftId,
       }, signal)
       const proposed = result.draft

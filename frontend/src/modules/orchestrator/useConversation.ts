@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { askLimits, conversationContext, completedInsightAction } from '../../../../shared/orchestrator-display.mjs'
-import type { OrchestratorReply } from '../../../../shared/orchestrator'
+import type { OrchestratorAskRequest, OrchestratorReply } from '../../../../shared/orchestrator'
 import { workspaceProfile } from '../../lib/profile'
 import { ask, errorText, type ProgressStep } from './api'
 
@@ -35,7 +35,7 @@ export function useConversation() {
   }, [key, turns, conversationId])
   useEffect(() => () => active.current?.abort(), [])
 
-  async function send(text: string) {
+  async function send(text: string, section?: OrchestratorAskRequest['section']) {
     const question = text.trim()
     if (!question || question.length > askLimits.message || active.current) return false
     const controller = new AbortController()
@@ -49,7 +49,7 @@ export function useConversation() {
       setTurns(previous => previous.map(item => item.id === id ? { ...item, ...outcome } : item))
     }
     try {
-      const reply = await ask({ message: question, conversationId, ...conversationContext(turns) }, controller.signal, step => {
+      const reply = await ask({ message: question, conversationId, ...conversationContext(turns), section }, controller.signal, step => {
         if (controller.signal.aborted) return
         steps = steps.some(item => item.id === step.id)
           ? steps.map(item => item.id === step.id ? step : item)

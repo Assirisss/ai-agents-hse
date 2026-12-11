@@ -5,6 +5,7 @@ import DraftProvenance from './DraftProvenance'
 import AnalysisReply from './AnalysisReply'
 import type { FinanceAction } from './types'
 import { workspaceProfile } from '../../lib/profile'
+import { useOpenAssistant } from '../orchestrator/assistantContext'
 
 const storageKey = `graphite-finance-conversation-v1${workspaceProfile() === 'demo' ? ':demo' : ''}`
 const remember = (id: string | null) => { try { if (id) localStorage.setItem(storageKey, id); else localStorage.removeItem(storageKey) } catch { /* History is stored by the backend. */ } }
@@ -14,6 +15,7 @@ const tools: Record<string, string> = { finance_compare_expenses: 'Сравне�
 type Retry = { id: string; request: FinanceChatRequest }
 
 export default function Assistant({ data, busy, run, onDrafts, onEvidence }: { data: FinanceState; busy: boolean; run: FinanceAction; onDrafts: () => void; onEvidence: (evidence: FinanceEvidence) => void }) {
+  const openAssistant = useOpenAssistant()
   const [text, setText] = useState('')
   const [conversation, setConversation] = useState<FinanceConversation | null>(null)
   const [sessions, setSessions] = useState<FinanceConversationSummary[]>([])
@@ -113,8 +115,10 @@ export default function Assistant({ data, busy, run, onDrafts, onEvidence }: { d
 
   return <>
     <section className="finance-panel">
-      <div className="finance-section-heading"><div><p className="eyebrow">Инструменты + агент</p><h2>Финансовый помощник</h2></div><div className="finance-chat-controls"><label>История диалогов<select disabled={disabled} value={conversation?.id ?? ''} onChange={(event) => { void select(event.target.value) }}><option value="">Новый диалог</option>{sessions.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="finance-button" disabled={disabled} onClick={() => { void select('') }}>Новый</button></div></div>
-      <p className="finance-caption">Диалог хранится на сервере. Помощник разбирает расходы и показывает операции в основании выводов. Новая запись в учёте требует вашего подтверждения.</p>
+      <div className="finance-section-heading"><h2>Анализ операций</h2><div className="finance-chat-controls"><label>История диалогов<select disabled={disabled} value={conversation?.id ?? ''} onChange={(event) => { void select(event.target.value) }}><option value="">Новый диалог</option>{sessions.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><button className="finance-button" disabled={disabled} onClick={() => { void select('') }}>Новый</button></div></div>
+      <p className="finance-caption">Финансовые отчёты с операциями, на которых основаны выводы.</p>
+      {openAssistant && <button type="button" className="or-link" aria-haspopup="dialog"
+        onClick={event => openAssistant(event.currentTarget)}>Открыть общий разговор с Graphite</button>}
       {!data.capabilities.text ? <p className="finance-caption">Модель не настроена. Команды и аналитические расчёты доступны обычными инструментами; агентная детализация подключается вместе с моделью.</p> : null}
       <div className="finance-chat-suggestions">{['Покажи баланс', 'Почему в этом месяце потратил больше?', 'Есть ли необычные расходы?', 'Найди мои регулярные платежи', 'Что будет, если сократить продукты на 20%?', 'Как прошла моя финансовая неделя?'].map((value) => <button type="button" className="finance-button finance-quiet" disabled={disabled || Boolean(retry)} key={value} onClick={() => setText(value)}>{value}</button>)}</div>
     </section>

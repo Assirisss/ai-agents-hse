@@ -12,7 +12,6 @@ import { errorMessage } from './format'
 
 type Turn = { message: string; reply: CoachReply }
 const historyKey = () => 'sport.coach.v1.' + workspaceProfile()
-const examples = ['Предложи занятие на сегодня с учётом тренировок за прошлую неделю', 'Запиши перекус: 200 г творога', 'Покажи прогресс за месяц']
 function loadHistory(): Turn[] {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(historyKey()) || '[]')
@@ -30,9 +29,9 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
   const [reading, setReading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [reviewError, setReviewError] = useState<{ id: string; message: string }>()
   const [steps, setSteps] = useState<CoachStep[]>([])
   const [capabilities, setCapabilities] = useState<HealthCapabilities | null>(null)
-  const [openedDraft, setOpenedDraft] = useState<string>()
   const [handoff, setHandoff] = useState<CoachDraft | null>(null)
   const [workout, setWorkout] = useState<{ id: string; value: Workout } | null>(null)
   const [meal, setMeal] = useState<{ id: string; value: MealEditorSeed } | null>(null)
@@ -42,7 +41,8 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
   const thread = useRef<HTMLDivElement>(null)
   const fileVersion = useRef(0)
   const attachments = useRef(new Map<string, string>())
-  const currentDraft = handoff ?? [...turns].reverse().find(turn => turn.reply.draft)?.reply.draft
+  const reviewedDraft = handoff?.id === draftId ? handoff : null
+  const currentDraft = [...turns].reverse().find(turn => turn.reply.draft)?.reply.draft
   useEffect(() => {
     try { localStorage.setItem(historyKey(), JSON.stringify(turns)) } catch { /* Keep the conversation in memory. */ }
   }, [turns])
@@ -52,19 +52,19 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
     const invalidatePhotoRead = () => { fileVersion.current++; setReading(false) }
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
     node?.showModal()
-    input.current?.focus()
+    if (!draftId && !window.matchMedia('(pointer: coarse)').matches) input.current?.focus()
+    if (draftId) return () => { node?.close(); trigger?.focus() }
     const controller = new AbortController()
     void healthApi.capabilities(controller.signal).then(setCapabilities).catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)) })
     return () => { controller.abort(); active.current?.abort(); invalidatePhotoRead(); node?.close(); trigger?.focus() }
-  }, [open])
+  }, [open, draftId])
   useEffect(() => {
     if (!open || !draftId) return
     const controller = new AbortController()
-    if (openedDraft === draftId) return
-    void healthApi.draft(draftId, controller.signal).then(value => { if (!controller.signal.aborted) { setHandoff(value); setOpenedDraft(draftId) } })
-      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)) })
+    void healthApi.draft(draftId, controller.signal).then(value => { if (!controller.signal.aborted) { setHandoff(value); setReviewError(undefined) } })
+      .catch(cause => { if (!controller.signal.aborted) setReviewError({ id: draftId, message: errorMessage(cause) }) })
     return () => controller.abort()
-  }, [draftId, open, openedDraft])
+  }, [draftId, open])
   useEffect(() => { if (thread.current) thread.current.scrollTop = thread.current.scrollHeight }, [open, turns, steps, handoff])
 
   async function attach(file?: File) {
@@ -82,7 +82,8 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
   }
   async function send(event: FormEvent) {
     event.preventDefault()
-    if (active.current || reading || !capabilities?.ai || capabilities.monthlyRequests.used >= capabilities.monthlyRequests.limit || (!message.trim() && !photo)) return
+    if (active.current || reading || !capabilities?.ai || capabilities.monthlyRequests.used >= capabilities.monthlyRequests.limit ||
+      (!photo && (!turns.length || !message.trim()))) return
     const controller = new AbortController()
     const text = message.trim()
     active.current = controller
@@ -114,7 +115,6 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
     }
   }
   function reset() {
-    if (draftId) setOpenedDraft(draftId)
     setTurns([]); setHandoff(null); setMessage(''); setPhoto(''); setError('')
     attachments.current.clear()
     input.current?.focus()
@@ -145,14 +145,16 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
   const exhausted = capabilities && capabilities.monthlyRequests.used >= capabilities.monthlyRequests.limit
   return <>
     <dialog ref={dialog} className="sp-coach" aria-labelledby="sp-coach-title" onCancel={event => { event.preventDefault(); onClose() }}>
-      <header className="sp-coach-header"><h2 id="sp-coach-title"><Icon name="sparkles" /> Тренер</h2><div className="sp-inline">
-        <button type="button" className="sp-text" disabled={busy || reading} onClick={reset}>Новый диалог</button>
-        <button type="button" className="sp-close" onClick={onClose} aria-label="Закрыть тренера">×</button>
+      <header className="sp-coach-header"><h2 id="sp-coach-title"><Icon name="sparkles" /> {draftId ? 'Проверка черновика' : 'Разбор фото еды'}</h2><div className="sp-inline">
+        {!draftId && turns.length > 0 && <button type="button" className="sp-text" disabled={busy || reading} onClick={reset}>Новое фото</button>}
+        <button type="button" className="sp-close" onClick={onClose} aria-label="Закрыть">×</button>
       </div></header>
+      {draftId ? <div className="sp-coach-thread">
+        {reviewError?.id === draftId ? <p role="alert" className="sp-error">{reviewError.message}</p>
+          : reviewedDraft ? renderDraft(reviewedDraft) : <p role="status" className="sp-hint">Загружаю черновик…</p>}
+      </div> : <>
       <div className="sp-coach-thread" ref={thread} aria-label="Переписка">
-        {!turns.length && !handoff && <div className="sp-coach-intro"><h3>Чем помочь?</h3>
-          {examples.map(example => <button key={example} type="button" className="sp-secondary" disabled={busy} onClick={() => { setMessage(example); input.current?.focus() }}>{example}</button>)}
-        </div>}
+        {!turns.length && <div className="sp-coach-intro"><p>Прикрепите фото еды. Если знаете состав или вес порции, укажите их в сообщении.</p></div>}
         {turns.map((turn, index) => <div className="sp-coach-turn" key={index}>
           <div className="sp-coach-user">{turn.message}</div>
           <div className="sp-coach-answer">{turn.reply.text}</div>
@@ -161,7 +163,6 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
           {turn.reply.steps.length > 0 && <details><summary>Шаги тренера</summary><ul>{turn.reply.steps.filter(step => step.tool !== 'model').map((step, i) => <li key={i}>{step.label}</li>)}</ul></details>}
           {turn.reply.draft && renderDraft(turn.reply.draft)}
         </div>)}
-        {handoff && renderDraft(handoff)}
         {busy && <div className="sp-hint" role="status">{steps.at(-1)?.label || 'Отправляю запрос…'}</div>}
       </div>
       <form className="sp-coach-form" onSubmit={send}>
@@ -171,7 +172,7 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
         {!capabilities && <button type="button" className="sp-text" onClick={() => void healthApi.capabilities().then(value => { setCapabilities(value); setError('') }).catch(cause => setError(errorMessage(cause)))}>Проверить подключение</button>}
         {photo && <div className="sp-inline"><img className="sp-coach-thumb" src={photo} alt="Приложенное фото" /><button type="button" disabled={busy} onClick={() => setPhoto('')} className="sp-text">Убрать фото</button></div>}
         <textarea ref={input} rows={2} maxLength={4000} value={message} readOnly={busy} onChange={event => setMessage(event.target.value)}
-          aria-label="Сообщение тренеру" placeholder="Напишите тренеру…" onKeyDown={event => {
+          aria-label="Уточнение к фото" placeholder="Состав или примерный вес…" onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
           }} />
         <div className="sp-coach-form-actions">
@@ -179,9 +180,10 @@ export default function AssistantPanel({ open, onClose, draftId, state, date, on
             void attach(event.target.files?.[0]); event.target.value = ''
           }} /></label>
           {busy ? <button type="button" className="sp-secondary" onClick={() => { active.current?.abort(); setError('Запрос остановлен.') }}>Остановить</button>
-            : <button className="sp-primary" disabled={reading || !capabilities?.ai || Boolean(exhausted) || (!message.trim() && !photo)}>Отправить</button>}
+            : <button className="sp-primary" disabled={reading || !capabilities?.ai || Boolean(exhausted) || (!photo && (!turns.length || !message.trim()))}>Разобрать</button>}
         </div>
       </form>
+      </>}
     </dialog>
     {open && workout && <WorkoutEditor coachDraftId={workout.id} seed={{ kind: 'workouts', value: workout.value }} date={workout.value.date}
       exercises={state.exercises} onClose={() => setWorkout(null)} onSaved={() => saved(workout.id)} />}

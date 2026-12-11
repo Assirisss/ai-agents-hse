@@ -1,5 +1,5 @@
 .layout[data-section="research"] .content { padding: 0; }
-.layout[data-section="research"] .screen { max-width: none; }
+.layout[data-section="research"] .screen { height: 100%; max-width: none; }
 .rs-page {
   --bg: #0b0a09;
   --surface: #131210;
@@ -20,7 +20,7 @@
   --mono: 'IBM Plex Mono', ui-monospace, monospace;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --rail: 840px;
-  min-height: 100svh;
+  min-height: 100%;
   background: var(--bg);
   color: var(--text);
   font: 15px/1.5 var(--sans);
@@ -98,7 +98,7 @@
 .rs-page input[role="switch"]:checked { background: var(--brass); }
 .rs-page input[role="switch"]:checked::after { left: 15px; }
 .rs-page input[role="switch"]:disabled { opacity: .45; cursor: default; }
-.rs-thread { height: 100svh; display: flex; flex-direction: column; }
+.rs-thread { height: 100%; display: flex; flex-direction: column; }
 .rs-thread .rs-top { flex-shrink: 0; }
 .rs-conversation { overflow: auto; flex: 1 1 0; scrollbar-width: thin; padding: 32px 6px 20px; }
 .rs-turn { display: grid; gap: 22px; padding-bottom: 30px; scroll-margin-top: 20px; overflow-wrap: anywhere; }
@@ -202,16 +202,6 @@
   .rs-toolbar { gap: 4px; }
 }
 @media (max-width: 760px) {
-  .layout[data-section="research"] { height: 100dvh; min-height: 0; }
-  .layout[data-section="research"] .content { min-height: 0; overflow: auto; }
-  .layout[data-section="research"] .sidebar { flex-direction: row; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 12px; }
-  .layout[data-section="research"] .lockup { padding: 0; }
-  .layout[data-section="research"] .wordmark { display: none; }
-  .layout[data-section="research"] .section-nav { flex-wrap: nowrap; gap: 2px; }
-  .layout[data-section="research"] .nav-item { min-height: 38px; padding: 6px 9px; }
-  .layout[data-section="research"] .nav-item:not(.active) span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .rs-page { min-height: calc(100dvh - 55px); }
-  .rs-thread { height: calc(100dvh - 55px); }
   .rs-top { flex-wrap: wrap; gap: 12px; padding: 18px 16px 10px; }
   .rs-top-button { font-size: 12px; min-height: 38px; padding: 6px 12px; }
   .rs-top .rs-row { gap: 5px; }
@@ -245,7 +235,6 @@
 
   .rs-top { padding-inline: 10px; }
   .rs-thread .rs-top-button { padding-inline: 6px; }
-  .layout[data-section="research"] .nav-item { padding-inline: 6px; }
   .rs-depth-tool .rs-tool { gap: 3px; padding-inline: 3px; }
 }
 

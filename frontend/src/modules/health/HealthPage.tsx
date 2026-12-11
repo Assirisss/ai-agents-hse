@@ -17,14 +17,14 @@ type View = typeof tabs[number]['id']
 type Editor = { kind: 'workout'; seed: WorkoutEditorSeed } | { kind: 'meal'; meal: Meal | null } | { kind: 'product'; product: Product | null } | { kind: 'exercise'; exercise: Exercise | null } | { kind: 'settings' } | { kind: 'wellbeing' }
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Moscow'
 const defaultSettings = (): HealthSettings => ({ timeZone: browserZone(), goals: { calories: null, protein: null, fat: null, carbs: null } })
-export default function HealthPage({ draftId }: { draftId?: string } = {}) {
+export default function HealthPage({ draftId, draftVisit = draftId }: { draftId?: string; draftVisit?: number | string } = {}) {
   const [manualCoach, setManualCoach] = useState(false)
-  const [dismissedDraftId, setDismissedDraftId] = useState<string>()
-  const coachDraftId = draftId !== dismissedDraftId ? draftId : undefined
+  const [dismissedDraft, setDismissedDraft] = useState<number | string>()
+  const coachDraftId = draftVisit !== dismissedDraft ? draftId : undefined
   const coachOpen = manualCoach || Boolean(coachDraftId)
   function closeCoach() {
     setManualCoach(false)
-    setDismissedDraftId(draftId)
+    setDismissedDraft(draftVisit)
     requestAnimationFrame(() => coachButton.current?.focus())
   }
   const coachButton = useRef<HTMLButtonElement>(null)
@@ -42,18 +42,6 @@ export default function HealthPage({ draftId }: { draftId?: string } = {}) {
   const [catalogQuery, setCatalogQuery] = useState('')
   const [workoutTab, setWorkoutTab] = useState<'history' | 'templates' | 'exercises'>('history')
   const [nutritionTab, setNutritionTab] = useState<'diary' | 'products'>('diary')
-  useEffect(() => {
-    if (editor) return
-    function openCoach(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        if (coachOpen) { setManualCoach(false); setDismissedDraftId(draftId) }
-        else setManualCoach(true)
-      }
-    }
-    window.addEventListener('keydown', openCoach)
-    return () => window.removeEventListener('keydown', openCoach)
-  }, [editor, coachOpen, draftId])
   const settings = state?.settings ?? defaultSettings()
   useEffect(() => {
     const controller = new AbortController()
@@ -88,7 +76,7 @@ export default function HealthPage({ draftId }: { draftId?: string } = {}) {
   const dateControl = <div className="sp-date-control"><button className="sp-secondary" aria-label="Предыдущий день" disabled={date <= '1900-01-01'} onClick={() => setDate(shiftDate(date, -1))}>‹</button><label className="sp-sr-only" htmlFor="sp-date">Дата дневника</label><input id="sp-date" type="date" min="1900-01-01" max="2200-12-31" value={date} onChange={e => { if (e.target.validity.valid && e.target.value) setDate(e.target.value) }} /><button className="sp-secondary" aria-label="Следующий день" disabled={date >= '2200-12-31'} onClick={() => setDate(shiftDate(date, 1))}>›</button><button className="sp-text" onClick={() => setDate(today)}>Сегодня</button></div>
   const mealList = (meals: Meal[]) => meals.length ? <div className="sp-records">{meals.map(meal => <button key={meal.id} className="sp-record" onClick={() => setEditor({ kind: 'meal', meal })}>{meal.hasPhoto ? <img src={healthApi.photo(meal.id, meal.photoVersion)} alt="" loading="lazy" /> : <span className="sp-record-icon"><Icon name="food" /></span>}<span className="sp-record-copy"><strong>{meal.name}</strong><small>{mealLabels[meal.kind]} · {meal.items.map(item => item.product.name).join(', ')}</small></span><span className="sp-record-number">{fmt(mealNutrition(meal).calories, 0)}<small>ккал</small></span><Icon name="arrow" size={16} /></button>)}</div> : <Empty title="Что было на тарелке?" action={<button className="sp-secondary" onClick={newMeal}>Добавить еду</button>}>Сохраните первый приём пищи за этот день.</Empty>
   const workoutList = (workouts: Workout[]) => workouts.length ? <div className="sp-records">{workouts.map(workout => <div className="sp-workout-record" key={workout.id}><button className="sp-record" onClick={() => setEditor({ kind: 'workout', seed: { kind: 'workouts', value: workout, id: workout.id } })}><span className="sp-record-icon"><Icon name="activity" /></span><span className="sp-record-copy"><strong>{workout.name}</strong><small>{displayDate(workout.date)} · {locationLabels[workout.location]} · {workout.entries.map(item => item.exercise.name).join(', ')}</small></span><Icon name="arrow" size={16} /></button><div className="sp-record-actions"><button className="sp-text" onClick={() => cloneWorkout(workout, 'workouts', 'workouts')}>Повторить</button><button className="sp-text" onClick={() => cloneWorkout(workout, 'workouts', 'templates')}>В шаблон</button></div></div>)}</div> : <Empty title="Место для движения" action={<button className="sp-secondary" onClick={newWorkout}>Добавить тренировку</button>}>Записывайте упражнения и возвращайтесь к своим результатам.</Empty>
-  return <section className="sp-page" aria-labelledby="sp-title"><header className="sp-page-header"><div><h1 className="screen-title" id="sp-title">Спорт и питание</h1></div><div className="sp-header-actions"><button ref={coachButton} className="sp-primary sp-coach-trigger" disabled={!state} onClick={() => setManualCoach(true)}><Icon name="sparkles" size={17} />Тренер</button><button className="sp-secondary" disabled={!ready} onClick={() => setEditor({ kind: 'settings' })}>Цели и настройки</button><button className="sp-primary" disabled={!ready} onClick={view === 'nutrition' ? newMeal : newWorkout}><Icon name="plus" size={17} />{view === 'nutrition' ? 'Добавить еду' : 'Тренировка'}</button></div></header>
+  return <section className="sp-page" aria-labelledby="sp-title"><header className="sp-page-header"><div><h1 className="screen-title" id="sp-title">Спорт и питание</h1></div><div className="sp-header-actions"><button ref={coachButton} className="sp-secondary" disabled={!state} onClick={() => setManualCoach(true)}><Icon name="sparkles" size={17} />Разобрать фото еды</button><button className="sp-secondary" disabled={!ready} onClick={() => setEditor({ kind: 'settings' })}>Цели и настройки</button><button className="sp-primary" disabled={!ready} onClick={view === 'nutrition' ? newMeal : newWorkout}><Icon name="plus" size={17} />{view === 'nutrition' ? 'Добавить еду' : 'Тренировка'}</button></div></header>
     <div className="sp-overview">{([{ icon: 'activity', label: 'Тренировок за 7 дней', value: state ? state.workouts.filter(item => item.date >= shiftDate(today, -6) && item.date <= today).length : '—', target: 'workouts' }, { icon: 'food', label: 'Калорий сегодня', value: state ? fmt(daySummary(state, today).nutrition.calories, 0) : '—', target: 'nutrition' }, { icon: 'sun', label: 'Самочувствие сегодня', value: state ? (state.wellbeing.find(item => item.date === today)?.score ? `${state.wellbeing.find(item => item.date === today)!.score} / 5` : '—') : '—', target: 'today' }] as const).map(card => <button key={card.target} className="sp-overview-card" disabled={!ready} onClick={() => { navigate(card.target); setDate(today) }}><span className={`sp-overview-icon sp-${card.icon}`}><Icon name={card.icon} size={23} /></span><span><strong>{card.value}</strong><small>{card.label}</small></span><Icon name="arrow" size={16} /></button>)}</div>
     <div className="sp-tabs" role="tablist" aria-label="Разделы спорта и питания" onKeyDown={event => {
       const index = tabs.findIndex(tab => tab.id === view)

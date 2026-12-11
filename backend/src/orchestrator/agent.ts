@@ -10,7 +10,7 @@ import { PlanningError } from '../planning/schema.js'
 import { localDate } from '../planning/time.js'
 import type { AgentMessage, ResearchPlanner } from '../trends/planner.js'
 import { BriefingService } from './briefing.js'
-import { routeMessage, type Routing } from './router.js'
+import { continuesHealthDraft, readContinuation, routeMessage, sectionRequest, type Routing, type SectionRequest } from './router.js'
 import { askSchema, OrchestratorError } from './schema.js'
 import { titles, within } from './signals.js'
 import { OrchestratorStore } from './store.js'
@@ -68,8 +68,8 @@ export class OrchestratorService extends BriefingService {
   }
 
   async ask(profile: string, request: OrchestratorAskRequest, runtime: Runtime = {}): Promise<OrchestratorReply> {
-    const { message, history, mode, conversationId, pendingDrafts } = askSchema.parse(request)
-    const now = this.now(), date = localDate(now, this.timeZone(profile))
+    const { message, history, mode, conversationId, pendingDrafts, section } = askSchema.parse(request)
+    const now = this.now(), timeZone = this.timeZone(profile), date = localDate(now, timeZone)
     const start = Date.now(), budget = runtime.deadlineMs ?? 170_000
     const workUntil = start + budget - (runtime.synthesisMs ?? 12_000)
     const timeout = AbortSignal.timeout(budget)
@@ -79,17 +79,23 @@ export class OrchestratorService extends BriefingService {
       const domain = toolDomain(tool.name)
       return !domain || enabled.includes(domain)
     })
-    const healthDraftId = [...(pendingDrafts ?? [])].reverse().find(ref => {
-      if (ref.domain !== 'health') return false
-      const draft = this.dependencies.health?.store.draft(profile, ref.id)
-      return draft && !draft.savedId
-    })?.id
     const route = routeMessage(message)
-    if (healthDraftId && route.intent === 'ask' && !route.domains.length &&
-      /^(?:давай|лучше|поменяй|сделай|замени).{0,80}(?:дома|зале|минут|подход|бег|ходьб)|^на \d+ минут/iu.test(message)) {
-      route.domains = ['health']
-      route.confident = true
+    const lastDraft = pendingDrafts?.at(-1)
+    const healthDraft = lastDraft?.domain === 'health' && enabled.includes('health') &&
+      route.intent === 'ask' && (!route.domains.length || route.domains.length === 1 && route.domains[0] === 'health') &&
+      continuesHealthDraft(message, history) ? this.dependencies.health?.store.draft(profile, lastDraft.id) : undefined
+    const healthDraftId = healthDraft && !healthDraft.savedId ? healthDraft.id : undefined
+    let contextualRequest: SectionRequest | undefined
+    if (route.intent === 'ask' && !route.domains.length) {
+      contextualRequest = healthDraftId ? { domain: 'health', message } : readContinuation(message, history, { now, timeZone }) ??
+        (section && enabled.includes(section) ? sectionRequest(message, section) : undefined)
+      if (contextualRequest) {
+        route.domains = [contextualRequest.domain]
+        route.confident = true
+      }
     }
+    const routedMessage = contextualRequest?.message ?? message
+    const acknowledgment = /^(?:да|давай|ага|ок(?:ей)?|хорошо|нет|согласен|согласна|yes|no|ok(?:ay)?)[.?!]*$/iu.test(message)
     const trace: TurnTrace = { runId: randomUUID(), route: 'rules', coordinatorModel: null, fallbackReason: null,
       usage: emptyUsage(), coordinator: emptyUsage(), steps: [], durationMs: 0 }
     const reply: OrchestratorReply = { id: trace.runId, message, route: 'rules', answer: '', modelSafeAnswer: '', notes: [],
@@ -102,7 +108,7 @@ export class OrchestratorService extends BriefingService {
     }
     const deadlineNote = 'Время ожидания истекло. Показаны полученные результаты.'
     const note = (text: string) => { if (!reply.notes.includes(text)) reply.notes.push(text) }
-    const delegate = async (tool: Exclude<ToolName, 'finish'>, raw: unknown) => {
+    const delegate = async (tool: Exclude<ToolName, 'finish'>, raw: unknown, source = message) => {
       signal.throwIfAborted()
       if (reply.steps.length >= maxDelegations) throw new OrchestratorError('Исчерпан лимит обращений к разделам.')
       const remaining = workUntil - Date.now()
@@ -117,8 +123,8 @@ export class OrchestratorService extends BriefingService {
       let result: ToolResult
       try {
         if (domain !== 'orchestrator' && !enabled.includes(domain)) throw new OrchestratorError('Раздел отключён в настройках.')
-        result = await within(executeTool(tool, raw, { store: this.store, services: this.dependencies, profile, date, signal: child,
-          original: message, history, conversationId, healthDraftId, briefing }), child)
+        result = await within(executeTool(tool, raw, { store: this.store, services: this.dependencies, profile, date, now, signal: child,
+          original: source, routedMessage: contextualRequest ? routedMessage : source, history, conversationId, healthDraftId, briefing }), child)
         if (result.draft && !reply.drafts.some(d => d.domain === result.draft!.domain && d.id === result.draft!.id)) {
           reply.drafts.push(result.draft)
           this.invalidate(profile)
@@ -147,10 +153,16 @@ export class OrchestratorService extends BriefingService {
       return (domain ? titles[domain] + '\n' : '') + (safe && result.privateResearch ? privateNotice : result.text)
     }).join('\n\n')
     const rules = async () => {
-      const calls = route.intent === 'briefing' ? [{ tool: 'get_briefing' as const, raw: {} }]
-        : route.domains.map(domain => ({ tool: domainTool[domain], raw: rulesArguments(domain, message) }))
-      for (const { tool, raw } of calls) {
-        if (!results.some(item => item.tool === tool) && results.length < maxDelegations) await delegate(tool, raw)
+      if (route.intent === 'briefing') {
+        await delegate('get_briefing', {})
+        return
+      }
+      for (const domain of route.domains) {
+        const tool = domainTool[domain]
+        if (!results.some(item => item.tool === tool) && results.length < maxDelegations) {
+          const clause = route.requests?.find(request => request.domain === domain)?.message
+          await delegate(tool, rulesArguments(domain, clause ?? routedMessage), clause)
+        }
       }
     }
     try {
@@ -159,6 +171,8 @@ export class OrchestratorService extends BriefingService {
         reply.answer = 'Подтверждение выполняется в разделе, где подготовлен черновик.'
         const draft: PendingDraft | undefined = await within(this.pending(profile, pendingDrafts, enabled), signal)
         if (draft) reply.drafts.push(draft)
+      } else if (acknowledgment) {
+        reply.answer = 'Напишите, что нужно сделать дальше.'
       } else if (this.planner && mode !== 'rules' && !route.confident) {
         reply.route = 'agent'
         const messages = agentMessages(message, history ?? [], route)
@@ -180,7 +194,7 @@ export class OrchestratorService extends BriefingService {
               if (!tool) throw new OrchestratorError('Модель запросила недоступный инструмент.')
               const raw: unknown = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments
               if (tool.name === 'finish') { reply.answer = parseAnswer(raw); break }
-              const key = JSON.stringify([tool.name, raw])
+              const key = tool.name === 'ask_health' ? tool.name : JSON.stringify([tool.name, raw])
               const result = previous.get(key) ?? await delegate(tool.name, raw)
               previous.set(key, result)
               const outcome = result.outcome ?? 'ok'

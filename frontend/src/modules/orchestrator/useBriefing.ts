@@ -4,15 +4,15 @@ import { errorText, getBriefing, getSettings } from './api'
 
 const minute = 60_000
 
-export function useBriefing(revision = 0) {
+export function useBriefing(revision = 0, enabled = true) {
   const [briefing, setBriefing] = useState<Briefing | null>(null)
   const [settings, setSettings] = useState<OrchestratorSettings | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  // Activity disconnects this effect (including the interval and listener) outside «Сегодня».
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     let lastFetch = 0
     let fetching = false
@@ -45,7 +45,7 @@ export function useBriefing(revision = 0) {
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [attempt, revision])
+  }, [attempt, revision, enabled])
 
   function refresh(settingsChanged = false) {
     if (settingsChanged) setBriefing(null)

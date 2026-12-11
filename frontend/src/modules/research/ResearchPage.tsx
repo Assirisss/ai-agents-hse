@@ -211,7 +211,7 @@ export default function ResearchPage() {
   const suggestions = [...examples.map((text, i) => ({ text, icon: exampleIcons[i] })),
     ...(profile?.interests ?? []).slice(0, 2).map(interest => ({ text: 'Тренды: ' + interest, icon: 'trends' as IconName }))]
   return <div className={'rs-page' + (thread ? ' rs-thread' : '')}>
-    <header className="rs-top"><div className="rs-name"><p className="rs-eyebrow">Общий инструмент · Исследование</p><h1>Исследование</h1></div>
+    <header className="rs-top"><div className="rs-name"><h1>Исследование</h1></div>
       <div className="rs-row"><button className="rs-top-button" onClick={() => documents()}><Icon name="library"/>Мои документы</button>
         <button className="rs-top-button rs-new-study" disabled={busy || deleting} onClick={() => reset()}><Icon name="plus"/>Новое исследование</button></div></header>
     {notice && <p className="rs-notice" role="status">{notice}</p>}

@@ -1,6 +1,6 @@
 /* Planning module. Every class is prefixed with pl- to stay isolated from other modules. */
 .pl-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.pl-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.pl-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px 20px; }
 .pl-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 28px; padding: 3px; border-radius: var(--r-control); background: var(--elevated); width: fit-content; max-width: 100%; }
 .pl-tabs button { min-height: 32px; padding: 5px 14px; border-radius: 8px; color: var(--label-2); font-size: 13px; }
 .pl-tabs button[aria-selected="true"] { background: var(--fill); color: var(--label); }
@@ -139,18 +139,6 @@
 .pl-account { margin-top: 14px; padding: 14px 16px; border-radius: var(--r-row); background: var(--base); }
 .pl-log { list-style: none; padding: 0; margin: 10px 0 0; }
 .pl-log li { padding: 8px 0; border-bottom: 1px solid var(--separator); font-size: 12px; color: var(--label-2); }
-
-/* Assistant */
-.pl-chat { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
-.pl-bubble { max-width: min(760px, 100%); padding: 12px 16px; border-radius: var(--r-row); font-size: 14px; line-height: 1.6; }
-.pl-bubble.user { align-self: flex-end; background: var(--accent-soft); color: var(--label); white-space: pre-wrap; overflow-wrap: anywhere; }
-.pl-bubble.assistant { align-self: flex-start; width: 100%; background: var(--elevated); color: var(--label-body); }
-.pl-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
-.pl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.pl-chip-button { padding: 6px 12px; border: 1px solid var(--outline); border-radius: 99px; color: var(--label-2); font-size: 13px; text-align: left; }
-.pl-chip-button:hover { background: var(--fill); color: var(--label); }
-.pl-typing { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--accent); animation: pl-pulse 1s ease-in-out infinite alternate; }
-@keyframes pl-pulse { to { opacity: .3; } }
 
 @media (max-width: 1100px) {
   .pl-week { grid-template-columns: repeat(2, minmax(0, 1fr)); }

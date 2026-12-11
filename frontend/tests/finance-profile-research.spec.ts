@@ -106,7 +106,7 @@ test('Вопрос, ссылки, журнал, уточнение и истор
   const calls = await mockApi(page)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/?financeProfile=demo')
-  await page.getByRole('navigation', { name: 'Общие инструменты' }).getByRole('button', { name: 'Исследование' }).click()
+  await page.getByRole('navigation', { name: 'Разделы Graphite' }).getByRole('button', { name: 'Исследование' }).click()
   await expect(page.getByRole('button', { name: 'Поиск трендов' })).toHaveCount(0)
   const sources = page.getByRole('button', { name: /^Источники · / })
   await expect(sources).toContainText('Документы + Интернет')

@@ -771,7 +771,7 @@ test('research limits and finance unavailability reach the coordinator as struct
   assert.equal(reply.trace.steps[1].usage?.modelCalls, 0)
 })
 
-test('public research gets external sources, window search reaches planning and diary keeps day and text', async t => {
+test('public research gets external sources, window search reaches planning and a diary read stays local', async t => {
   const planning = planningService(t), research = new ResearchService(new KnowledgeStore(':memory:'), { now })
   t.after(() => research.close())
   const run = t.mock.method(research, 'research', async () => { throw new Error('offline') })
@@ -787,9 +787,10 @@ test('public research gets external sources, window search reaches planning and 
   assert.match(reply.answer, /Свободные окна/)
   assert.deepEqual(reply.drafts, [])
   const question = 'Сколько калорий я записал сегодня?'
-  await svc.ask('owner', { message: question })
-  assert.equal((diary.mock.calls[0].arguments[1] as { message: string }).message, question)
-  assert.equal((diary.mock.calls[0].arguments[1] as { date: string }).date, date)
+  const healthReply = await svc.ask('owner', { message: question })
+  assert.ok(healthReply.answer.includes(date))
+  assert.match(healthReply.answer, /нет записей питания/)
+  assert.equal(diary.mock.callCount(), 0)
 })
 
 test('manual refresh and a new draft invalidate only the selected profile briefing', async t => {

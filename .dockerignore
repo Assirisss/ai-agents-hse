@@ -1,4 +1,5 @@
 .git
+.claude
 .agents
 .codex
 .aws
@@ -21,3 +22,4 @@ services/birefnet/.build
 services/birefnet/artifact.tar.gz
 
 course-materials/
+design/wardrobe/real/

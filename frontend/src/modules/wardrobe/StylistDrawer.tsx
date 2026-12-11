@@ -8,7 +8,7 @@ import { askStylist, conversationHistory, getStylistCapabilities, persistChat, r
 import { createChatAssets, type ChatAssets } from './chatAssets'
 import type { PendingChatPhoto } from './chatPhotos'
 import { createChatToolExecutor } from './chatTools'
-import { arrangeLook, eventTime, keyEvent, tempRange } from './looks'
+import { arrangeLook, eventTime, tempRange } from './looks'
 import { formatWearDate } from './outfitDomain'
 import { originalPhotoProcessor, PHOTO_ACCEPT } from './photoProcessor'
 import { useWardrobe } from './store'
@@ -40,18 +40,22 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
   const photoInput = useRef<HTMLInputElement>(null)
   const sentPrompt = useRef(0)
   const today = s.week.days.find(day => day.date === s.today)
-  const key = keyEvent(today?.events ?? [])
 
   useEffect(() => {
+    if (!open) return
     const controller = new AbortController()
     getStylistCapabilities(controller.signal).then(setCapabilities).catch(() => { if (!controller.signal.aborted) setError('Стилист недоступен: проверь, что запущен backend.') })
     return () => { controller.abort(); request.current?.abort() }
-  }, [])
+  }, [open])
   useEffect(() => { void persistChat(storageKey, messages).catch(() => undefined) }, [messages, storageKey])
   useEffect(() => { const area = transcript.current; if (area) area.scrollTop = area.scrollHeight }, [messages.length, busy, progress.length])
-  useEffect(() => { if (open) setTimeout(() => field.current?.focus(), 350) }, [open])
   useEffect(() => {
-    if (!prompt || prompt.nonce === sentPrompt.current || busy) return
+    if (!open || window.matchMedia('(pointer: coarse)').matches) return
+    const timer = window.setTimeout(() => field.current?.focus(), 350)
+    return () => window.clearTimeout(timer)
+  }, [open])
+  useEffect(() => {
+    if (!open || !prompt || prompt.nonce === sentPrompt.current || busy) return
     if (prompt.products?.length) {
       sentPrompt.current = prompt.nonce
       void receive(prompt.text, prompt.products)
@@ -85,7 +89,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
   /** Shows cards the general assistant already found, without a new search: the user adds them to the wishlist here. */
   async function receive(text: string, products: WardrobeProduct[]) {
     const createdAt = new Date().toISOString()
-    const reply: WardrobeAgentReply = { text: 'Карточки, которые я нашёл по просьбе общего ассистента. Добавьте нужные в список желаний.', status: 'completed', provider: null,
+    const reply: WardrobeAgentReply = { text: 'Graphite уже нашёл эти товары. Выберите, что сохранить в список желаний.', status: 'completed', provider: null,
       actions: products, sources: [], trace: [], warnings: [] }
     setMessages(current => [...current, { id: crypto.randomUUID(), role: 'user' as const, text, createdAt },
       { id: crypto.randomUUID(), role: 'assistant' as const, text: reply.text, reply, createdAt }].slice(-40))
@@ -137,24 +141,19 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
     } catch (cause) { setResults(current => ({ ...current, [action.id]: `⚠ ${cause instanceof Error ? cause.message : 'Не удалось применить'}` })) }
   }
 
-  const starters = [
-    key ? `Что надеть на «${key.title}»?` : 'Что надеть сегодня?',
-    'Собери образ из того, что я давно не носил',
-    'Чего не хватает в моём гардеробе?',
-    'Найди трендовую вещь, которой у меня нет',
-  ]
+  const starters = ['Найди нейтральную вещь, которой не хватает в гардеробе', 'Найди подходящую куртку на весну']
   const lastTool = [...progress].reverse().find(step => step.phase === 'tool')
 
-  return <aside className={`w-stylist ${open ? 'is-open' : ''}`} aria-hidden={!open} aria-label="Стилист">
+  return <aside className={`w-stylist ${open ? 'is-open' : ''}`} inert={!open} aria-hidden={!open} aria-label="Подбор вещей и фото">
     <div className="w-st-h">
       <span className="w-st-av">✦</span>
-      <div><div className="w-st-name">Стилист</div><div className="w-st-ctx w-mono">видит {s.garments.length} вещей · календарь · погоду{s.week.city ? ` · ${s.week.city}` : ''}</div></div>
+      <div><div className="w-st-name">Подбор и фото</div><div className="w-st-ctx w-mono">{s.garments.length} вещей в гардеробе</div></div>
       <button className="w-icon-btn" aria-label="Новый диалог" title="Новый диалог" disabled={busy || !messages.length} onClick={() => { setMessages([]); setResults({}) }}><Icon name="undo" /></button>
-      <button className="w-icon-btn" aria-label="Закрыть стилиста" onClick={onClose}><Icon name="close" /></button>
+      <button className="w-icon-btn" aria-label="Закрыть подбор" onClick={onClose}><Icon name="close" /></button>
     </div>
     <div className="w-st-msgs" ref={transcript} role="log" aria-live="polite" aria-busy={busy}>
       {!messages.length ? <div className="w-msg w-msg--ai">
-        <div className="w-msg-b"><p>Привет! Я вижу <b>{s.garments.length} вещей</b>, твой календарь и погоду.{key ? <> Сегодня главное: <b>{key.title}</b> в {eventTime(key)}.</> : null}</p><p>Чем помочь?</p></div>
+        <div className="w-msg-b"><p>Уточните, какую покупку ищете, или прикрепите фото вещи для распознавания.</p></div>
         <div className="w-msg-chips">{starters.map(text => <button key={text} disabled={!capabilities?.configured} onClick={() => void send(text)}>{text}</button>)}</div>
       </div> : messages.map(message => <div key={message.id} className={`w-msg ${message.role === 'user' ? 'w-msg--me' : 'w-msg--ai'}`}>
         {message.attachments?.length ? <div className="w-msg-photos">{message.attachments.map(attachment => <ChatPhoto key={attachment.id} id={attachment.id} assets={assets} />)}</div> : null}
@@ -177,7 +176,7 @@ export default function StylistDrawer({ open, prompt, onClose }: { open: boolean
     <form className="w-st-in" onSubmit={(event: FormEvent) => { event.preventDefault(); void send(input) }} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void attach([...event.dataTransfer.files]) }}>
       <input ref={photoInput} type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={event => { void attach([...event.target.files ?? []]); event.target.value = '' }} />
       <button type="button" className="w-icon-btn" aria-label="Прикрепить фото" title="Фото вещи: распознаю, уберу фон, добавлю" disabled={busy || photos.length >= 3} onClick={() => photoInput.current?.click()}><Icon name="image" /></button>
-      <input ref={field} value={input} onChange={event => setInput(event.target.value)} maxLength={3000} disabled={busy} placeholder="Например: что надеть на свидание?" aria-label="Сообщение стилисту"
+      <input ref={field} value={input} onChange={event => setInput(event.target.value)} maxLength={3000} disabled={busy} placeholder="Например, льняная рубашка до 5000 ₽" aria-label="Запрос подбора"
         onPaste={event => { const files = [...event.clipboardData.files].filter(file => file.type.startsWith('image/')); if (files.length) { event.preventDefault(); void attach(files) } }} />
       {busy ? <button type="button" className="w-btn w-btn-ghost w-btn-sm" onClick={() => { request.current?.abort(); setError('Запрос остановлен') }}>Стоп</button>
         : <button className="w-icon-btn w-icon-btn--send" aria-label="Отправить" disabled={(!input.trim() && !photos.length) || !capabilities?.configured}><Icon name="send" /></button>}
