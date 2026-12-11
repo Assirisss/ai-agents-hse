@@ -9,8 +9,9 @@ import type { WardrobeProduct } from '../../../shared/wardrobe-agent.js'
 import { requestFields, questionSchema } from '../research/schema.js'
 import { messageSchema, OrchestratorError } from './schema.js'
 import { emptyUsage } from '../llm/usage.js'
-import { addDays, isDateKey } from '../planning/time.js'
-import { draftIntent, publicLookup } from './router.js'
+import { diaryAnswer, diaryQuestion } from '../health/diary-question.js'
+import { localDate } from '../planning/time.js'
+import { draftIntent, healthConversation, publicLookup } from './router.js'
 import { titles, type SignalServices } from './signals.js'
 import type { OrchestratorStore } from './store.js'
 
@@ -18,8 +19,7 @@ const message = z.strictObject({ message: messageSchema })
 const schemas = {
   get_briefing: z.strictObject({}),
   ask_planning: message.extend({ intent: z.enum(['read', 'propose']).optional() }), ask_finance: message, ask_wardrobe: message,
-  ask_health: z.strictObject({ operation: z.enum(['explain-progress', 'suggest-workout']), text: messageSchema.optional(),
-    minutes: z.number().int().min(5).max(180).optional(), location: z.enum(['gym', 'home', 'outdoors', 'other']).optional() }),
+  ask_health: message,
   research: z.strictObject({ question: questionSchema, sources: requestFields.shape.sources.unwrap().optional() }),
   finish: z.strictObject({ answer: z.string().trim().min(1).max(6000) }),
 }
@@ -30,7 +30,7 @@ const descriptions: Record<ToolName, string> = {
   get_briefing: 'Прочитать факты дня и подсказки по выбранным разделам.',
   ask_planning: 'Спросить про календарь, свободное время или предложить черновик задачи или события.',
   ask_finance: 'Спросить про платежи и расходы или предложить черновик операции.',
-  ask_health: 'Объяснить прогресс дневника за неделю или предложить тренировку.',
+  ask_health: 'Передать Тренеру запрос о дневнике, тренировке или питании. Тренер может подготовить черновик.',
   ask_wardrobe: 'Попросить стилиста подобрать вещи из каталога.',
   research: 'Найти сведения по вопросу в выбранных источниках.',
   finish: 'Вернуть пользователю ответ на русском с указанием разделов и места подтверждения черновиков.',
@@ -40,20 +40,13 @@ export const parseAnswer = (raw: unknown) => schemas.finish.parse(raw).answer
 export function rulesArguments(domain: OrchestratorDomain, text: string) {
   if (domain === 'research') return { question: text.slice(0, 500), ...(publicLookup(text) && { sources: ['web', 'papers'] }) }
   if (domain === 'planning') return { message: text, intent: draftIntent(text, domain) }
-  if (domain === 'health') {
-    if (!/(?:предлож|подбер|подоб|подбир|состав|порекомендуй|хочу|suggest|plan).*?(?:трениров|workout)/iu.test(text)) return { operation: 'explain-progress', text }
-    const stated = /(\d{1,3})\s*(?:мин|min)/iu.exec(text)
-    const minutes = stated ? Number(stated[1]) : /полчаса/iu.test(text) ? 30 : undefined
-    const location = /в зале|спортзал|gym/iu.test(text) ? 'gym' : /улиц|outdoor/iu.test(text) ? 'outdoors' : undefined
-    return { operation: 'suggest-workout', text, minutes, location }
-  }
   return { message: text }
 }
 export interface AgentServices extends SignalServices {
   financeChat?: Pick<FinanceChatService, 'create' | 'get' | 'send' | 'pendingDraft'>
   stylist?: Pick<WardrobeAgentService, 'chat'>
 }
-export type ToolContext = { original: string; conversationId?: string; profile: string; date: string; signal: AbortSignal; history: OrchestratorAskRequest['history'];
+export type ToolContext = { original: string; routedMessage: string; conversationId?: string; healthDraftId?: string; profile: string; date: string; now: Date; signal: AbortSignal; history: OrchestratorAskRequest['history'];
   briefing: () => Promise<Briefing>; store: OrchestratorStore; services: AgentServices }
 /** The user explicitly asks for something outside the closet: web trends, shopping, product photos. */
 export const wantsTrends = (text: string) =>
@@ -134,18 +127,22 @@ export async function executeTool(name: Exclude<ToolName, 'finish'>, raw: unknow
       return { text: reply.text, financeEvidence: reply.evidence, usage: privateResearch ? undefined : usage, privateResearch, outcome: reply.outcome ?? (reply.steps.some(s => s.status === 'error') ? 'limited' : 'ok'), draft: draft?.status === 'pending' ? { domain: 'finance', id: draft.id, title: draft.description || 'Черновик операции', confirmIn: 'Финансы → Черновики и чеки' } : undefined }
     }
     case 'ask_health': {
-      const args = schemas[name].parse(raw)
-      const question = args.text || context.original
-      const explicitDate = question.match(/\d{4}-\d{2}-\d{2}/u)?.[0]
-      const day = explicitDate && isDateKey(explicitDate) ? explicitDate : /позавчера/iu.test(question) ? addDays(date, -2)
-        : /вчера/iu.test(question) ? addDays(date, -1) : /сегодня/iu.test(question) ? date : undefined
-      const result = await required(services.health, 'health').assist(profile, args.operation, args.operation === 'explain-progress' ? { text: question, to: day ?? date, days: day ? 1 : 7 } :
-        { text: args.text || 'Предложи тренировку', date, location: args.location || 'home', minutes: args.minutes ?? 45, equipment: 'Без оборудования', experience: 'beginner' }, signal)
-      if (result.status === 'unavailable') throw new OrchestratorError(result.message, 503)
-      const details = result.operation === 'explain-progress' ? result.observations.map(item => item.text) :
-        'workout' in result ? [result.workout.name, ...result.workout.entries.map(e => [e.name, e.minutes ? e.minutes + ' мин' : '',
-          ...e.sets.map(s => [s.reps != null ? s.reps + ' повт.' : '', s.weight != null ? s.weight + ' кг' : ''].filter(Boolean).join(' × '))].filter(Boolean).join(' · '))] : []
-      return { usage: { modelCalls: 1, promptTokens: result.promptTokens, completionTokens: result.completionTokens, costUsd: null }, text: [result.message, ...details, ...result.warnings, ...result.questions].filter(Boolean).join('\n') }
+      schemas[name].parse(raw)
+      const health = required(services.health, 'health')
+      const settings = health.store.settings(profile)
+      const today = settings ? localDate(context.now, settings.timeZone) : date
+      const question = diaryQuestion(context.routedMessage)
+      if (question) return { text: diaryAnswer(health.store.state(profile), question, today), usage: emptyUsage(), privateResearch: true }
+      const result = await health.coach.chat(profile, {
+        message: context.original, date: today, history: healthConversation(history),
+        draftId: context.healthDraftId,
+      }, signal)
+      const proposed = result.draft
+      const draft: PendingDraft | undefined = proposed ? { domain: 'health', id: proposed.id,
+        title: proposed.kind === 'workouts' ? proposed.workout.name : proposed.food.name, confirmIn: 'Спорт и питание' } : undefined
+      const sources = result.sources.map(item => item.title + ' · ' + item.url)
+      return { usage: result.usage, outcome: result.status === 'unavailable' ? 'error' : result.status === 'limited' ? 'limited' : 'ok',
+        text: [result.text, ...sources].join('\n'), draft, privateResearch: true }
     }
     case 'ask_wardrobe': {
       const { message } = schemas[name].parse(raw)

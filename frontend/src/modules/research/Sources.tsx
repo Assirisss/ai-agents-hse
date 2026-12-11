@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ResearchResult, ResearchSource } from '../../../../shared/research'
 import { profilePath, resultPath } from './api'
 import { RequestError } from './Controls'
@@ -21,39 +21,55 @@ export function Citation({ source, number, quote, open }: { source: ResearchSour
   const tooltipId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
   const preview = useRef<HTMLSpanElement>(null)
+  const pinned = useRef(false)
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(leaveTimer.current), [])
+  const dismiss = useCallback(() => {
+    pinned.current = false
+    setPosition(undefined)
+  }, [])
+  const place = useCallback(() => {
+    const rect = trigger.current?.getBoundingClientRect()
+    if (!rect) return
+    const height = preview.current?.offsetHeight ?? 0
+    const left = Math.max(10, Math.min(rect.left - 15, window.innerWidth - 290))
+    const below = rect.bottom + 8
+    const top = below + height <= window.innerHeight - 8 ? below : Math.max(10, rect.top - height - 8)
+    setPosition(previous => previous?.left === left && previous.top === top ? previous : { left, top })
+  }, [])
   function show() {
     clearTimeout(leaveTimer.current)
-    const rect = trigger.current!.getBoundingClientRect()
-    setPosition({ left: Math.max(10, Math.min(rect.left - 15, window.innerWidth - 290)), top: rect.bottom + 8 })
+    place()
   }
+  const visible = Boolean(position)
   useLayoutEffect(() => {
-    if (!position) return
-    const rect = preview.current!.getBoundingClientRect()
-    if (rect.bottom > window.innerHeight - 8 && position.top > 10) {
-      setPosition({ left: position.left, top: Math.max(10, trigger.current!.getBoundingClientRect().top - rect.height - 8) })
+    if (!visible) return
+    place()
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && preview.current?.contains(event.target)) return
+      if (pinned.current) place()
+      else dismiss()
     }
-    const dismiss = () => setPosition(undefined)
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') dismiss() }
     const outside = (e: PointerEvent) => { if (e.target !== trigger.current && !preview.current?.contains(e.target as Node)) dismiss() }
-    window.addEventListener('scroll', dismiss, true)
-    window.addEventListener('resize', dismiss)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', place)
     document.addEventListener('keydown', escape)
     document.addEventListener('pointerdown', outside)
     return () => {
-      window.removeEventListener('scroll', dismiss, true)
-      window.removeEventListener('resize', dismiss)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', place)
       document.removeEventListener('keydown', escape)
       document.removeEventListener('pointerdown', outside)
     }
-  }, [position])
+  }, [visible, dismiss, place])
   return <span className="rs-ref" onMouseEnter={show}
-    onMouseLeave={() => { leaveTimer.current = setTimeout(() => setPosition(undefined), 250) }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setPosition(undefined) }}>
+    onMouseLeave={() => { if (!pinned.current) leaveTimer.current = setTimeout(dismiss, 250) }}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) dismiss() }}>
     <button type="button" ref={trigger} className="rs-citation" aria-label={'Источник ' + number + ' · ' + source.title}
-      aria-expanded={!!position} aria-describedby={position ? tooltipId : undefined} onFocus={show} onClick={show}>{number}</button>
+      aria-expanded={visible} aria-describedby={position ? tooltipId : undefined} onFocus={show} onClick={() => { pinned.current = true; show() }}>{number}</button>
     {position && <span ref={preview} id={tooltipId} className="rs-preview" style={position}>
-      <strong>{source.title}</strong><small>{origin(source)}</small><span role="tooltip">{quote || source.snippet}</span><button type="button" className="rs-link" onClick={() => { clearTimeout(leaveTimer.current); setPosition(undefined); open() }}>Открыть источник <Icon name="arrow" size={12}/></button>
+      <strong>{source.title}</strong><small>{origin(source)}</small><span role="tooltip">{quote || source.snippet}</span><button type="button" className="rs-link" onClick={() => { clearTimeout(leaveTimer.current); dismiss(); open() }}>Открыть источник <Icon name="arrow" size={12}/></button>
     </span>}
   </span>
 }

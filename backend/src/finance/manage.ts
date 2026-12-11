@@ -25,6 +25,7 @@ try {
       const summary = await new FinanceService(store, new MarketService()).summary('demo')
       console.log(JSON.stringify({ ...result, quotesAvailable: summary.quotes.filter(item => item.price !== null).length, receipt: 'backend/data/finance-demo/receipt-demo.png' }))
       const demoUrl = new URL(process.env.PLANNING_PUBLIC_URL || 'http://localhost:5173')
+      demoUrl.searchParams.set('section', 'assistant')
       demoUrl.searchParams.set('financeProfile', 'demo')
       console.log(`Демо: ${demoUrl}`)
     } finally { planning.close() }

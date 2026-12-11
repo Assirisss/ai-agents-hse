@@ -1,0 +1,10 @@
+{$GRAPHITE_DEMO_HOST} {
+	basic_auth {
+		{$GRAPHITE_DEMO_USER} {$GRAPHITE_DEMO_PASSWORD_HASH}
+	}
+
+	reverse_proxy frontend:80 {
+		flush_interval 10ms
+		header_up -Authorization
+	}
+}

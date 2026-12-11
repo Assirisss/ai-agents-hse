@@ -5,7 +5,7 @@ import { healthApi } from './api'
 import { EditorDialog } from './ui'
 import { locationLabels, uid } from './format'
 export type WorkoutEditorSeed = { value?: Workout | WorkoutTemplate; id?: string; kind: 'workouts' | 'templates'; source?: { kind: 'workouts' | 'templates'; id: string } }
-export default function WorkoutEditor({ seed, date, exercises, onClose, onSaved }: { seed: WorkoutEditorSeed; date: string; exercises: Exercise[]; onClose: () => void; onSaved: () => Promise<void> }) {
+export default function WorkoutEditor({ seed, date, exercises, onClose, onSaved, coachDraftId }: { seed: WorkoutEditorSeed; coachDraftId?: string; date: string; exercises: Exercise[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const [name, setName] = useState(seed.value?.name ?? '')
   const [day, setDay] = useState(seed.id && seed.value && 'date' in seed.value ? seed.value.date : date)
   const [location, setLocation] = useState<Workout['location']>(seed.value?.location ?? 'gym')
@@ -22,7 +22,10 @@ export default function WorkoutEditor({ seed, date, exercises, onClose, onSaved 
   }
   return <EditorDialog wide title={seed.kind === 'templates' ? 'Шаблон тренировки' : seed.id ? 'Изменить тренировку' : 'Новая тренировка'} onClose={onClose} onSave={async () => {
     if (!entries.length) throw new Error('Добавьте хотя бы одно упражнение')
-    await healthApi.save(seed.kind, { name, date: day, location, note, entries, source: seed.source }, seed.id); await onSaved()
+    const input = { name, date: day, location, note, entries, source: seed.source }
+    if (coachDraftId) await healthApi.confirmDraft(coachDraftId, input)
+    else await healthApi.save(seed.kind, input, seed.id)
+    await onSaved()
   }} onDelete={seed.id ? async () => { await healthApi.remove(seed.kind, seed.id!); await onSaved() } : undefined}>
     <div className="sp-fields"><label>Название<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} placeholder="Например, тренировка ног" /></label>{seed.kind === 'workouts' && <label>Дата<input type="date" required value={day} onChange={e => setDay(e.target.value)} /></label>}<label>Место<select value={location} onChange={e => setLocation(e.target.value as Workout['location'])}>{Object.entries(locationLabels).map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></label></div>
     <div className="sp-section-title"><h3>Упражнения</h3><span>{entries.length}</span></div>

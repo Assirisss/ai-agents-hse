@@ -21,7 +21,8 @@ export const messageSchema = z.string().trim().min(1).max(askLimits.message)
 export const askSchema = z.strictObject({
   message: messageSchema,
   conversationId: z.uuid().optional(),
-  pendingDrafts: z.array(z.strictObject({ domain: z.enum(['planning', 'finance']), id: z.uuid() })).max(askLimits.drafts).optional(),
+  section: z.enum(domains).optional(),
+  pendingDrafts: z.array(z.strictObject({ domain: z.enum(['planning', 'finance', 'health']), id: z.uuid() })).max(askLimits.drafts).optional(),
   history: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string().max(askLimits.content) })).max(askLimits.history).optional(),
   mode: z.enum(['rules', 'auto']).optional(),
 })

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ModelError } from '../llm/errors.js'
+import { chatGateway, chatHeaders, type GatewayProvider } from '../llm/gateway.js'
 import { readLimitedText } from './http.js'
 
 export type ToolDefinition = { name: string; description: string; parameters: Record<string, unknown> }
@@ -44,15 +45,20 @@ export class OllamaPlanner implements ResearchPlanner {
 /** Models that OpenRouter cannot route with temperature or forced tool_choice; learned at runtime. */
 const compatModels = new Set<string>()
 
-/** OpenRouter chat completions; tools execute on our server, never through paid search plugins. */
-export class OpenRouterPlanner implements ResearchPlanner {
-  readonly provider = 'openrouter'
+/** OpenAI-compatible tool calls. Tools execute in the application. */
+export class GatewayPlanner implements ResearchPlanner {
+  readonly provider: GatewayProvider
   submissions = 0
   private selectedFreeModel?: string
   private pinFreeModel = false
-  constructor(private apiKey: string, private model = 'openrouter/free', private fetcher: typeof fetch = fetch) {}
+  private readonly model: string
+  constructor(private apiKey: string, model?: string, private fetcher: typeof fetch = fetch,
+    private readonly options: { requireToolCall?: boolean; gateway?: GatewayProvider } = {}) {
+    this.provider = options.gateway ?? 'openrouter'
+    this.model = model ?? chatGateway(this.provider).defaultModel
+  }
   forRun(): ResearchPlanner {
-    const planner = new OpenRouterPlanner(this.apiKey, this.model, this.fetcher)
+    const planner = new GatewayPlanner(this.apiKey, this.model, this.fetcher, this.options)
     planner.pinFreeModel = true
     return planner
   }
@@ -61,33 +67,43 @@ export class OpenRouterPlanner implements ResearchPlanner {
       ? { role: 'tool', tool_call_id: message.tool_call_id, content: message.content }
       : { role: message.role, content: message.content, ...(message.tool_calls?.length ? { tool_calls: message.tool_calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.function.name, arguments: typeof call.function.arguments === 'string' ? call.function.arguments : JSON.stringify(call.function.arguments) } })) } : {}) })
     const model = this.selectedFreeModel || this.model
+    const { requireToolCall } = this.options
+    const { label, keyVariable, url } = chatGateway(this.provider)
+    const usesOpenRouter = this.provider === 'openrouter'
+    const forcedFinalTool = tools.length === 1 && ['finish_research', 'finish_chat'].includes(tools[0].name)
+    const toolChoice = requireToolCall ? 'required' : forcedFinalTool ? { type: 'function', function: { name: tools[0].name } } : 'auto'
     const send = (compat: boolean) => {
       this.submissions++
-      return this.fetcher('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}`, 'X-OpenRouter-Title': 'AI Agents HSE - Trend research' },
-      // Some models (e.g. Claude Haiku 5.5) reject temperature and forced tool_choice; compat mode drops both.
-      body: JSON.stringify({ model, messages: transport, tools: tools.map((tool) => ({ type: 'function', function: tool })), ...(compat ? {} : { temperature: 0,
-        tool_choice: tools.length === 1 && ['finish_research', 'finish_chat'].includes(tools[0].name)
-          ? { type: 'function', function: { name: tools[0].name } } : 'auto' }), max_tokens: tools.some((tool) => tool.name.startsWith('finish_')) ? 4000 : 1800, provider: { require_parameters: true } }),
-    })
+      return this.fetcher(url, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
+        headers: chatHeaders(this.provider, this.apiKey, 'AI Agents HSE - Trend research'),
+        body: JSON.stringify({
+          model, messages: transport, max_tokens: tools.some((tool) => tool.name.startsWith('finish_')) ? 4000 : 1800,
+          ...((usesOpenRouter || tools.length) && { tools: tools.map(tool => ({ type: 'function', function: tool })) }),
+          // Some OpenRouter models reject temperature and forced tool_choice; compatibility mode drops both.
+          ...((!compat || requireToolCall) && { temperature: 0, ...((usesOpenRouter || tools.length) && { tool_choice: toolChoice }) }),
+          ...(usesOpenRouter && { provider: { require_parameters: true, ...(requireToolCall && { allow_fallbacks: false }) } }),
+        }),
+      })
     }
-    const compat = compatModels.has(model)
+    const compat = usesOpenRouter && compatModels.has(model)
     let response = await send(compat)
-    if (response.status === 404 && !compat) {
+    if (usesOpenRouter && response.status === 404 && !compat && !requireToolCall) {
       const text = await readLimitedText(response, 16000).catch(() => '')
       if (text.includes('Filter by Parameters')) { compatModels.add(model); response = await send(true) }
       else response = new Response(null, { status: 404 })
     }
     if (!response.ok) {
       await response.body?.cancel()
-      if (response.status === 401) throw new ModelError('credentials', 'OpenRouter отклонил API-ключ (HTTP 401). Проверьте OPENROUTER_API_KEY на сервере.')
-      throw new Error(`OpenRouter ответил HTTP ${response.status}`)
+      if (response.status === 401) throw new ModelError('credentials', `${label} отклонил API-ключ (HTTP 401). Проверьте ${keyVariable} на сервере.`)
+      throw new Error(`${label} ответил HTTP ${response.status}`)
     }
     const envelope = z.object({ model: z.string().optional(), usage: z.object({ prompt_tokens: z.number().nonnegative().default(0), completion_tokens: z.number().nonnegative().default(0), cost: z.number().nonnegative().optional() }).optional(), choices: z.array(z.object({ message: z.object({ content: z.string().nullable().optional(), tool_calls: z.array(z.object({ id: z.string().min(1).max(200), function: z.object({ name: z.string().max(80), arguments: z.string().max(16000) }) })).max(12).optional() }) })).min(1) })
       .parse(JSON.parse(await readLimitedText(response, 128000)))
-    if (this.pinFreeModel && this.model === 'openrouter/free' && !this.selectedFreeModel && envelope.model?.endsWith(':free')) this.selectedFreeModel = envelope.model
+    if (usesOpenRouter && this.pinFreeModel && this.model === 'openrouter/free' && !this.selectedFreeModel && envelope.model?.endsWith(':free')) this.selectedFreeModel = envelope.model
     const message = envelope.choices[0].message
-    return { model: envelope.model, usage: envelope.usage ? { promptTokens: envelope.usage.prompt_tokens, completionTokens: envelope.usage.completion_tokens, costUsd: envelope.usage.cost ?? null } : undefined, content: (message.content || '').slice(0, 4000), calls: (message.tool_calls || []).map((call) => ({ id: call.id, name: call.function.name, arguments: call.function.arguments })) }
+    return { model: envelope.model, usage: envelope.usage ? { promptTokens: envelope.usage.prompt_tokens, completionTokens: envelope.usage.completion_tokens, costUsd: usesOpenRouter ? envelope.usage.cost ?? null : null } : undefined, content: (message.content || '').slice(0, 4000), calls: (message.tool_calls || []).map((call) => ({ id: call.id, name: call.function.name, arguments: call.function.arguments })) }
   }
 }
+
+export { GatewayPlanner as OpenRouterPlanner }

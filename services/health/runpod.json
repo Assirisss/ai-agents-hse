@@ -35,6 +35,8 @@
     "DISABLE_LOG_STATS": "true",
     "MAX_NUM_BATCHED_TOKENS": "8192",
     "LIMIT_MM_PER_PROMPT": "{\"image\":1,\"video\":0}",
+    "ENABLE_AUTO_TOOL_CHOICE": "true",
+    "TOOL_CALL_PARSER": "hermes",
     "ENABLE_LOG_REQUESTS": "false",
     "ENABLE_LOG_OUTPUTS": "false"
   }

@@ -20,10 +20,11 @@ import { RunpodBiRefNet, PhotoProcessingError, registerPhotoRoutes, type Backgro
 import { WardrobeAgentError, WardrobeAgentService } from './wardrobe/agent.js'
 import { ProductResearch } from './research/products.js'
 import { OpenRouterWebSearch } from './research/connectors/openrouter-search.js'
+import { gatewayFromEnvironment } from './llm/gateway.js'
 import { PublicSearch } from './trends/web.js'
 import { registerWardrobeAgentRoutes } from './wardrobe/agent-routes.js'
 import type { ResearchPlanner } from './trends/planner.js'
-import { OpenRouterWardrobeVision, type WardrobeVision } from './wardrobe/vision.js'
+import { wardrobeVisionFromEnvironment, type WardrobeVision } from './wardrobe/vision.js'
 import { registerWardrobeWeatherRoutes, WardrobeWeatherService } from './wardrobe/weather.js'
 import { registerSecondBrainRoutes, SecondBrainWardrobe } from './wardrobe/secondbrain.js'
 import { registerWardrobeDataRoutes } from './wardrobe/data-routes.js'
@@ -58,7 +59,7 @@ type AppOptions = {
 
 export function createApp(trends?: TrendResearchService, options: AppOptions = {}) {
   const service = trends ?? new TrendResearchService(undefined, undefined, undefined, { memory: options.research?.trendMemory })
-  const { remover = new RunpodBiRefNet(), wardrobePlanner, vision = new OpenRouterWardrobeVision(), planning, finance, financeChat, payments } = options
+  const { remover = new RunpodBiRefNet(), wardrobePlanner, vision = wardrobeVisionFromEnvironment(), planning, finance, financeChat, payments } = options
   const app = Fastify({ logger: false, bodyLimit: 8192, requestTimeout: 15000 })
   const publicOrigin = options.publicUrl ? new URL(options.publicUrl).origin : undefined
   app.addHook('onRequest', async (request, reply) => {
@@ -74,10 +75,13 @@ export function createApp(trends?: TrendResearchService, options: AppOptions = {
   })
   app.addHook('onSend', async (_request, reply) => { if (!reply.hasHeader('Cache-Control')) reply.header('Cache-Control', 'no-store') })
   app.get('/api/health', async () => ({ status: 'ok' }))
-  if (options.health) registerHealthRoutes(app, options.health)
   registerTrendRoutes(app, service)
   const research = options.research || new ResearchService(new KnowledgeStore(':memory:'), { trends: service.memory, collector: service.collector, planner: service.conversationPlanner(),
     modules: moduleSources({ planning: planning?.store, finance: finance?.store, health: options.health?.store, trends: service.memory }) })
+  if (options.health) {
+    options.health.coach.research = research
+    registerHealthRoutes(app, options.health)
+  }
   if (options.research) {
     if (planning) planning.research = research
     if (financeChat) financeChat.research = research
@@ -87,7 +91,8 @@ export function createApp(trends?: TrendResearchService, options: AppOptions = {
   app.register(async (scope) => registerPhotoRoutes(scope, remover))
   const wardrobeStore = options.wardrobeStore ?? new WardrobeStore()
   const publicSearch = new PublicSearch(undefined, process.env.TREND_SEARXNG_URL || undefined)
-  const productKey = process.env.OPENROUTER_API_KEY?.trim()
+  const gateway = gatewayFromEnvironment(process.env)
+  const productKey = gateway.provider === 'openrouter' ? gateway.apiKey : undefined
   const productWeb = productKey && process.env.RESEARCH_WEB_SEARCH !== 'off'
     ? new OpenRouterWebSearch(productKey, research.knowledge.db, publicSearch, process.env.RESEARCH_WEB_MODEL || undefined, Number(process.env.RESEARCH_WEB_DAILY_LIMIT || 150))
     : publicSearch

@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { readLimitedText } from '../trends/http.js'
+import { chatGateway, chatHeaders, explicitGateway, gatewayConfiguration, gatewayFromEnvironment, type GatewayProvider } from '../llm/gateway.js'
 
 /** A single structured-output call: used to segment free text into items. */
 export interface JsonModel {
-  readonly provider: 'ollama' | 'openrouter'
+  readonly provider: 'ollama' | GatewayProvider
   readonly model: string
   complete(system: string, user: string, schema: Record<string, unknown>, signal: AbortSignal): Promise<unknown>
 }
@@ -21,7 +22,7 @@ export type ChatMessage =
  * Kept inside the planning module so changes in the trend planner do not affect it.
  */
 export interface ToolModel {
-  readonly provider: 'ollama' | 'openrouter'
+  readonly provider: 'ollama' | GatewayProvider
   readonly model: string
   chat(messages: ChatMessage[], tools: ToolSpec[], signal: AbortSignal): Promise<{ content: string; calls: ToolCallRequest[] }>
 }
@@ -66,17 +67,20 @@ export class OllamaJsonModel implements PlanningModel {
   }
 }
 
-export class OpenRouterJsonModel implements PlanningModel {
-  readonly provider = 'openrouter'
-  constructor(private apiKey: string, readonly model = 'openrouter/free', private fetcher: typeof fetch = fetch) {}
+export class GatewayJsonModel implements PlanningModel {
+  readonly model: string
+  constructor(private apiKey: string, model?: string, private fetcher: typeof fetch = fetch, readonly provider: GatewayProvider = 'openrouter') {
+    this.model = model ?? chatGateway(provider).defaultModel
+  }
 
   private async post(body: Record<string, unknown>, signal: AbortSignal) {
-    const response = await this.fetcher('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}`, 'X-OpenRouter-Title': 'AI Agents HSE - Planning' },
+    const { url, label } = chatGateway(this.provider)
+    const response = await this.fetcher(url, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+      headers: chatHeaders(this.provider, this.apiKey, 'AI Agents HSE - Planning'),
       body: JSON.stringify({ model: this.model, temperature: 0, ...body }),
     })
-    if (!response.ok) { await response.body?.cancel(); throw new Error(`OpenRouter ответил HTTP ${response.status}`) }
+    if (!response.ok) { await response.body?.cancel(); throw new Error(`${label} ответил HTTP ${response.status}`) }
     return z.object({ choices: z.array(z.object({ message: z.object({ content: z.string().nullable().optional(), tool_calls: z.array(z.object({ id: z.string().max(200), function: z.object({ name: z.string().max(80), arguments: z.string().max(16000) }) })).max(12).optional() }) })).min(1) })
       .parse(JSON.parse(await readLimitedText(response, 128000))).choices[0].message
   }
@@ -90,18 +94,25 @@ export class OpenRouterJsonModel implements PlanningModel {
     const transport = messages.map((message) => message.role === 'tool' ? { role: 'tool', tool_call_id: message.callId, content: message.content }
       : message.role === 'assistant' ? { role: 'assistant', content: message.content, ...(message.calls?.length ? { tool_calls: message.calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) } })) } : {}) }
         : message)
-    const reply = await this.post({ max_tokens: 1500, messages: transport, tools: tools.map((tool) => ({ type: 'function', function: tool })), tool_choice: 'auto', provider: { require_parameters: true } }, signal)
+    const reply = await this.post({ max_tokens: 1500, messages: transport,
+      ...((this.provider === 'openrouter' || tools.length) && { tools: tools.map(tool => ({ type: 'function', function: tool })), tool_choice: 'auto' }),
+      ...(this.provider === 'openrouter' && { provider: { require_parameters: true } }),
+    }, signal)
     return { content: (reply.content || '').slice(0, 6000), calls: (reply.tool_calls || []).map((call) => ({ id: call.id, name: call.function.name, arguments: parseArguments(call.function.arguments) })) }
   }
 }
 
-/** Local model first: PLANNING_LLM_MODEL or TREND_LLM_MODEL for Ollama, then OpenRouter if a key exists. */
-export function modelFromEnvironment(env = process.env): PlanningModel | undefined {
+export { GatewayJsonModel as OpenRouterJsonModel }
+
+/** Without an explicit provider, planning keeps its local model preference. */
+export function modelFromEnvironment(env = process.env, fetcher = fetch): PlanningModel | undefined {
+  const mode = env.PLANNING_LLM?.trim()
+  if (mode === 'off') return undefined
+  const override = mode === 'openrouter' || mode === 'polza' ? mode : undefined
+  const selected = explicitGateway(env)
   const local = env.PLANNING_LLM_MODEL?.trim() || env.TREND_LLM_MODEL?.trim()
   const url = env.PLANNING_LLM_URL?.trim() || env.TREND_LLM_URL?.trim() || 'http://127.0.0.1:11434'
-  if (env.PLANNING_LLM === 'off') return undefined
-  if (local && env.PLANNING_LLM !== 'openrouter') return new OllamaJsonModel(local, url)
-  const key = env.OPENROUTER_API_KEY?.trim()
-  if (key) return new OpenRouterJsonModel(key, env.OPENROUTER_MODEL?.trim() || 'openrouter/free')
-  return undefined
+  if (local && !override && !selected) return new OllamaJsonModel(local, url, fetcher)
+  const { provider, apiKey, model } = override ? gatewayConfiguration(env, override) : gatewayFromEnvironment(env, selected)
+  return apiKey ? new GatewayJsonModel(apiKey, model, fetcher, provider) : undefined
 }

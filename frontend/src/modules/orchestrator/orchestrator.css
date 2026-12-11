@@ -1,19 +1,20 @@
-.or-page {
-  position: relative; /* contains .or-sr-only inside the section scroller instead of stretching the document */
-  padding-bottom: 96px; /* room for the floating assistant button over the last cards */
+.layout {
   --or-brass: #c9a46a;
   --or-surface: color-mix(in srgb, var(--elevated) 65%, var(--base));
   --or-line: color-mix(in srgb, var(--outline) 74%, var(--base));
+}
+.or-page {
+  position: relative;
   display: grid;
-  gap: clamp(24px, 3vw, 40px);
+  gap: clamp(18px, 2.8vw, 32px);
   max-width: 1080px;
-  margin: 0 auto 84px;
+  margin: 0 auto 42px;
   color: var(--label);
   overflow-wrap: anywhere;
 }
 .or-page svg { flex: none; }
 .or-page button:disabled { cursor: default; }
-.or-page :is(button, textarea, input, summary):focus-visible {
+:is(.or-page, .or-drawer) :is(button, input, summary):focus-visible {
   outline: 1px solid var(--or-brass);
   outline-offset: 2px;
 }
@@ -25,7 +26,7 @@
   justify-content: space-between;
   gap: 12px;
 }
-.or-header { padding: 4px 0 25px; border-bottom: 1px solid var(--or-line); gap: 22px; }
+.or-header { padding: 4px 0 0; gap: 22px; }
 .or-date, .or-meta, .or-route, .or-card time { font: 11px/1.5 var(--font-mono); }
 .or-date { display: block; margin-bottom: 10px; color: var(--or-brass); letter-spacing: .06em; text-transform: uppercase; }
 .or-header h1 { font: 400 clamp(31px, 3.6vw, 49px)/1.16 'Prata', Georgia, serif; letter-spacing: -.035em; }
@@ -47,12 +48,24 @@
   color: var(--label-body);
 }
 .or-icon-button { width: 40px; padding: 0; }
-.or-page :is(.or-button, .or-icon-button, .or-stop, .or-starters button):enabled:hover { background: var(--fill); color: var(--label); }
+:is(.or-button, .or-icon-button, .or-stop, .or-starters button):enabled:hover { background: var(--fill); color: var(--label); }
 .or-primary, .or-send { background: var(--or-brass); color: var(--base); font-weight: 600; }
 .or-primary { min-height: 40px; padding: 8px 20px; }
 .or-primary:enabled:hover, .or-send:enabled:hover { background: var(--label); }
 .or-link { justify-content: start; min-height: 34px; padding: 2px 0; color: var(--or-brass); text-align: left; }
 .or-link:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
+.or-first {
+  padding: clamp(14px, 3vw, 26px);
+  border: 1px solid color-mix(in srgb, var(--or-brass) 40%, var(--or-line));
+  border-radius: var(--r-card);
+  background: radial-gradient(ellipse at left top, #282116, #11100e 65%);
+}
+.or-first-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 14px; }
+.or-first h2 { font: 400 clamp(19px, 2.7vw, 28px)/1.2 'Prata', Georgia, serif; }
+.or-first .or-first-composer { align-items: center; margin: 14px 0 0; background: #0d0c0b; }
+.or-first textarea { padding-inline: 8px; font-size: 16px; }
+.or-first .or-starters { margin-top: 12px; }
+.or-provider-note { margin-top: 8px; color: var(--label-2); font-size: 12px; line-height: 1.4; }
 
 .or-noticed {
   padding: 20px clamp(16px, 2.5vw, 28px);
@@ -78,8 +91,8 @@
 .or-check-info { margin-top: 8px; color: var(--label-2); font-size: 13px; }
 .or-check-info time { font-variant-numeric: tabular-nums; }
 .or-check-info .or-link { min-height: 24px; margin-left: 4px; }
-.or-page summary { width: fit-content; padding: 4px 2px; cursor: pointer; }
-.or-page summary::marker { color: var(--label-3); font-size: .8em; }
+:is(.or-page, .or-drawer) summary { width: fit-content; padding: 4px 2px; cursor: pointer; }
+:is(.or-page, .or-drawer) summary::marker { color: var(--label-3); font-size: .8em; }
 .or-evidence { margin-top: 5px; font-size: 12px; color: var(--label-2); }
 .or-evidence p { margin: 4px 0 0 3px; padding-left: 10px; border-left: 1px solid var(--outline); }
 .or-evidence p span { color: var(--label-body); }
@@ -124,20 +137,9 @@
 .or-skeleton i:last-child { width: 58%; }
 @keyframes or-pulse { to { opacity: .4; } }
 
-.or-orb {
-  position: fixed; right: 28px; bottom: max(28px, env(safe-area-inset-bottom)); z-index: 50;
-  display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 10px 0 18px;
-  border: 1px solid color-mix(in srgb, var(--or-brass) 40%, var(--or-surface)); border-radius: 99px;
-  background: linear-gradient(135deg, #2a241b, #1a1815); box-shadow: 0 12px 40px #0009, 0 0 0 5px #c9a46a0f;
-}
-.or-orb:hover { border-color: var(--or-brass); }
-.or-orb svg { color: var(--or-brass); }
-.or-orb kbd, .or-count { padding: 5px 8px; border-radius: 99px; font: 11px/1.2 var(--font-mono); }
-.or-orb kbd { background: #ffffff0f; color: var(--label-2); }
-.or-count { min-width: 20px; padding: 4px; color: var(--base); background: var(--or-brass); }
 .or-drawer {
   position: fixed; inset: 16px 16px 16px auto; margin: 0; padding: 0;
-  width: 440px; height: calc(100dvh - 32px); max-height: none; max-width: 100%;
+  width: clamp(440px, 42vw, 640px); height: calc(100dvh - 32px); max-height: none; max-width: 100%;
   overflow: hidden; background: var(--or-surface); color: var(--label);
   border: 1px solid var(--outline); border-radius: 24px; box-shadow: 0 32px 100px #0009;
 }
@@ -145,11 +147,14 @@
 .or-drawer::backdrop { background: rgb(5 5 4 / 55%); backdrop-filter: blur(3px); }
 @keyframes or-slide { from { transform: translateX(calc(100% + 16px)); } to { transform: none; } }
 .or-chat-header { display: flex; align-items: center; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--or-line); }
-.or-chat-header > div { flex: 1; }
+.or-chat-header > div { flex: 1; min-width: 0; }
 .or-chat-header h2 { font: 400 20px/1.3 'Prata', Georgia, serif; }
 .or-chat-header p { margin-top: 4px; color: var(--label-2); font-size: 12px; }
 .or-chat-header .or-icon-button { flex: none; }
-.or-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px; }
+.or-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; padding: 20px; }
+.or-opener-briefing { margin-top: 24px; }
+.or-chat-error { margin: 0 20px 4px; }
+.or-drawer .or-provider-note { margin-inline: 20px; }
 .or-opener h3 { font-weight: 550; font-size: 16px; }
 .or-opener ul { list-style: none; margin: 8px 0; padding: 0; }
 .or-opener li + li { border-top: 1px solid var(--or-line); }
@@ -221,7 +226,7 @@
 .or-product a:hover { text-decoration: underline; }
 
 @media (max-width: 760px) {
-  .or-header { align-items: flex-start; flex-wrap: wrap; gap: 14px; padding-bottom: 18px; }
+  .or-header { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
   .or-header h1 { font-size: 32px; }
   .or-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); }
   .or-button, .or-icon-button, .or-send, .or-primary, .or-stop { min-height: 44px; }
@@ -236,9 +241,8 @@
   .or-chat-header h2 { font-size: 18px; }
 }
 @media (max-width: 720px) {
-  .or-orb { right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
-  .or-orb kbd { display: none; }
   .or-drawer { inset: 0; width: 100%; height: 100dvh; border: 0; border-radius: 0; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
+  .or-drawer textarea { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .or-drawer[open] { animation: none; }

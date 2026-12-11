@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import type { PlanningSettings } from '../../../../shared/planning'
+import { aiProviderName } from '../../lib/aiProvider'
 import { planningApi } from './api'
 import { errorText, usePlanning } from './context'
 
@@ -22,6 +23,7 @@ export default function SettingsView() {
   }
 
   const ai = capabilities?.ai
+  const modelProvider = ai?.provider === 'ollama' ? 'локальная Ollama' : aiProviderName(ai?.provider)
   return (
     <section className="pl-section" aria-labelledby="pl-settings-title">
       <h2 className="pl-section-title" id="pl-settings-title">Настройки</h2>
@@ -51,7 +53,7 @@ export default function SettingsView() {
       </form>
       <div className="pl-card" style={{ marginTop: 16 }}>
         <h3>Модель для разбора текста</h3>
-        {ai?.configured ? <p className="pl-muted" style={{ marginTop: 8 }}>Подключена: {ai.provider === 'ollama' ? 'локальная Ollama' : 'OpenRouter'}, <code className="pl-code">{ai.model}</code>. Модель вызывается только для сложных фраз — несколько дел в одном предложении, расплывчатые сроки — и лишь делит текст на дела. Даты всегда вычисляют правила.</p> : (
+        {ai?.configured ? <p className="pl-muted" style={{ marginTop: 8 }}>Подключена модель <code className="pl-code">{ai.model}</code>{modelProvider && ` (${modelProvider})`}. Модель вызывается только для сложных фраз — несколько дел в одном предложении, расплывчатые сроки — и лишь делит текст на дела. Даты всегда вычисляют правила.</p> : (
           <>
             <p className="pl-muted" style={{ marginTop: 8 }}>Сейчас работают только правила — они покрывают типичные фразы. Чтобы подключить локальную модель:</p>
             <ol className="pl-steps">

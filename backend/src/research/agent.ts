@@ -20,7 +20,7 @@ export const budgets = {
   standard: { timeMs: 55000, model: 5, searches: 10, reads: 3 },
   deep:     { timeMs: 105000, model: 6, searches: 20, reads: 6 },
 } as const
-export type Runtime = { crossSection?: boolean; signal?: AbortSignal; allowPrivateToModel?: boolean; sources?: SourceSelection[]; onProgress?: (step: ResearchProgressEvent) => void }
+export type Runtime = { deterministic?: boolean; crossSection?: boolean; signal?: AbortSignal; allowPrivateToModel?: boolean; sources?: SourceSelection[]; onProgress?: (step: ResearchProgressEvent) => void }
 const internal = (kind: string) => ['knowledge', 'memory', 'graph', 'modules'].includes(kind)
 
 function interruptible<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -53,7 +53,7 @@ export async function runResearch(request: Request, connectors: SourceConnector[
   const en = english(request.question)
   const recent = recentQuestion.test(request.question)
   const limit = { facts: 3, brief: 5, report: 8 }[request.output] + (request.depth === 'deep' ? 2 : 0)
-  let model = options.model
+  let model = runtime.deterministic ? undefined : options.model
   const savedHits = saved?.hits.map(h => ({ ...h }))
   let trends = saved?.result.trends
   if (runtime.sources && !runtime.sources.includes('rss')) trends = undefined
@@ -111,9 +111,9 @@ export async function runResearch(request: Request, connectors: SourceConnector[
   async function decide(stage: string, context: unknown, tools: ToolDefinition[]) {
     const session = planner
     if (!session || metrics.modelCalls >= budget.model) throw new Error('Бюджет модели исчерпан. Завершите по собранным фрагментам.')
-    // Leave room for a checked finish. A Runpod turn submits a queued job and
-    // replaying the submission on ambiguous transport failures could duplicate it.
-    const maxRetries = session.provider === 'runpod' ? 0 : Math.min(1, budget.model - metrics.modelCalls - (stage === 'finish' ? 1 : 3))
+    // Leave room for a checked finish. Keep paid submissions single-attempt on ambiguous transport failures.
+    const singleAttempt = session.provider === 'runpod' || session.provider === 'polza'
+    const maxRetries = singleAttempt ? 0 : Math.min(1, budget.model - metrics.modelCalls - (stage === 'finish' ? 1 : 3))
     let received = false
     return retryTransient(async () => {
       const start = performance.now()
@@ -129,7 +129,7 @@ export async function runResearch(request: Request, connectors: SourceConnector[
           { role: 'user', content: JSON.stringify(context) },
         ], tools, signal), signal)
         received = true
-        metrics.modelCostUsd = (metrics.modelCostUsd || 0) + (decision.usage?.costUsd || 0)
+        if (decision.usage?.costUsd != null) metrics.modelCostUsd = (metrics.modelCostUsd ?? 0) + decision.usage.costUsd
         usage = decision.usage
         metrics.promptTokens += usage?.promptTokens || 0
         metrics.completionTokens += usage?.completionTokens || 0

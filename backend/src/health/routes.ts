@@ -1,3 +1,6 @@
+import { PassThrough } from 'node:stream'
+import type { CoachEvent } from '../../../shared/health-agent.js'
+import { coachRequestSchema } from './coach-schema.js'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { daySummary, healthStats } from '../../../shared/health-math.mjs'
@@ -18,6 +21,40 @@ export function registerHealthRoutes(app: FastifyInstance, service: HealthServic
     request.raw.once('aborted', abort)
     try { return await service.assist(profile(request), operation, request.body, controller.signal) }
     finally { reply.raw.off('close', abort); request.raw.off('aborted', abort) }
+  })
+  const agentOptions = { bodyLimit: 9 * 1024 * 1024 }
+  app.post(`${base}/agent/chat`, agentOptions, async (request, reply) => {
+    const controller = new AbortController()
+    const abort = () => { if (!reply.raw.writableFinished) controller.abort() }
+    reply.raw.once('close', abort)
+    try { return await service.coach.chat(profile(request), request.body, controller.signal) }
+    finally { reply.raw.off('close', abort) }
+  })
+  app.post(`${base}/agent/chat/stream`, agentOptions, (request, reply) => {
+    const input = coachRequestSchema.parse(request.body), owner = profile(request)
+    const controller = new AbortController()
+    const output = new PassThrough()
+    reply.raw.once('close', () => { if (!reply.raw.writableFinished) { controller.abort(); output.destroy() } })
+    reply.type('application/x-ndjson; charset=utf-8').header('X-Accel-Buffering', 'no').send(output)
+    function emit(event: CoachEvent) {
+      if (!controller.signal.aborted && !output.destroyed) output.write(JSON.stringify(event) + '\n')
+    }
+    void service.coach.chat(owner, input, controller.signal, step => emit({ type: 'progress', step }))
+      .then(result => emit({ type: 'result', reply: result }))
+      .catch(error => emit({ type: 'error', error: error instanceof HealthError ? error.message : 'Не удалось завершить запрос тренера.' }))
+      .finally(() => output.end())
+    return reply
+  })
+  app.get(`${base}/agent/drafts/:id`, async request => {
+    const draft = service.store.draft(profile(request), id(request))
+    if (!draft) throw new HealthError('Черновик не найден.', 404)
+    return draft
+  })
+  app.post(`${base}/agent/drafts/:id/confirm`, agentOptions, async request => {
+    const owner = profile(request), draftId = id(request)
+    const draft = service.store.draft(owner, draftId)
+    if (!draft) throw new HealthError('Черновик не найден.', 404)
+    return service.save(owner, draft.kind, request.body, undefined, draftId)
   })
   app.get(`${base}/settings`, async request => { const p = profile(request); service.store.ensureProfile(p); return service.store.settings(p) })
   app.put(`${base}/settings`, async request => service.settings(profile(request), request.body))

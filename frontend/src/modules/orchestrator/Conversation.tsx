@@ -1,7 +1,8 @@
-import { memo, type RefObject, useLayoutEffect, useRef, useState } from 'react'
+import { memo, type RefObject, useLayoutEffect, useRef } from 'react'
 import Markdown from 'react-markdown'
-import type { Briefing, TurnTrace } from '../../../../shared/orchestrator'
+import type { Briefing, OrchestratorDomain, TurnTrace } from '../../../../shared/orchestrator'
 import type { WardrobeProduct } from '../../../../shared/wardrobe-agent'
+import { aiProviderName } from '../../lib/aiProvider'
 import type { SectionDestination } from '../../sectionRoute'
 import { askLimits, insightExpired, shortStepSummary } from '../../../../shared/orchestrator-display.mjs'
 import { Icon } from '../research/icons'
@@ -10,10 +11,14 @@ import { domainNames } from './domains'
 import Insights, { type InsightActions } from './Insights'
 import type { useConversation } from './useConversation'
 
-const starters = [
-  'Что у меня сегодня?', 'Как дела с расходами в этом месяце?',
-  'Найди время для тренировки на этой неделе', 'Подбери образ на завтра',
-]
+const starters = {
+  today: ['Что у меня сегодня?', 'Найди время для тренировки на этой неделе', 'Подбери образ на завтра'],
+  planning: ['Когда я свободен завтра?', 'Что у меня на этой неделе?'],
+  finance: ['Покажи баланс', 'На что ушло больше всего денег в этом месяце?'],
+  health: ['Покажи прогресс за месяц', 'Предложи тренировку на сегодня'],
+  wardrobe: ['Подбери образ на завтра', 'Какие вещи я давно не носил?'],
+  research: ['Что нового в исследованиях сна?', 'Найди источники о силовых тренировках'],
+} satisfies Record<OrchestratorDomain | 'today', string[]>
 const routes = { rules: 'правила', agent: 'агент', fallback: 'резервный ответ по правилам' }
 const stepStatus = { running: 'В работе', ok: 'Готово', limited: 'Частичный результат', skipped: 'Пропущено', error: 'Ошибка' }
 const seconds = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
@@ -26,7 +31,7 @@ const AssistantAnswer = memo(function AssistantAnswer({ text }: { text: string }
 })
 
 function stepDomain(step: ProgressStep) {
-  return step.domain === 'orchestrator' ? 'Общий ассистент' : domainNames[step.domain]
+  return step.domain === 'orchestrator' ? 'Graphite' : domainNames[step.domain]
 }
 
 function Timeline({ steps, active }: { steps: ProgressStep[]; active: boolean }) {
@@ -48,6 +53,7 @@ function Timeline({ steps, active }: { steps: ProgressStep[]; active: boolean })
 }
 
 function TraceDetails({ trace }: { trace: TurnTrace }) {
+  const model = [aiProviderName(trace.coordinatorProvider), trace.coordinatorModel].filter(Boolean).join(' · ')
   const usage = (data: TurnTrace['coordinator']) => {
     const value = (n: number | null) => n ?? 'нет данных'
     return `вызовы — ${value(data.modelCalls)}, токены вход / выход — ${value(data.promptTokens)} / ${value(data.completionTokens)}, USD — ${value(data.costUsd)}`
@@ -55,26 +61,34 @@ function TraceDetails({ trace }: { trace: TurnTrace }) {
   return <details className="or-evidence"><summary>Детали</summary>
     <p>Запуск {trace.runId} · {trace.durationMs} мс · {routes[trace.route]}</p>
     <p>Всего · {usage(trace.usage ?? trace.coordinator)}</p>
-    <p>Координатор · {trace.coordinatorModel ?? 'модель не указана'} · {usage(trace.coordinator)}</p>
-    {trace.steps.map((step, i) => <p key={i}>{step.domain === 'orchestrator' ? 'Общий ассистент' : domainNames[step.domain]} · {step.tool} · {stepStatus[step.status]} · {step.durationMs} мс · {step.usage ? usage(step.usage) : 'расход модели неизвестен'}</p>)}
+    <p>Координатор · {model || 'модель не указана'} · {usage(trace.coordinator)}</p>
+    {trace.steps.map((step, i) => <p key={i}>{step.domain === 'orchestrator' ? 'Graphite' : domainNames[step.domain]} · {step.tool} · {stepStatus[step.status]} · {step.durationMs} мс · {step.usage ? usage(step.usage) : 'расход модели неизвестен'}</p>)}
     {trace.fallbackReason && <p>{trace.fallbackReason}</p>}
   </details>
 }
 
-export default function Conversation({ chat, briefing, open, dialog, onAction, onFeedback, onOpenSection, insightBusy, onClose }: {
+export default function Conversation({
+  chat, briefing, open, dialog, section, input, onInput, onAsk, onAction, onFeedback, onOpenSection, insightBusy, feedbackError, healthNotice, onClose,
+}: {
   chat: ReturnType<typeof useConversation>
   briefing: Briefing | null
   dialog: RefObject<HTMLDialogElement | null>
   open: boolean
+  section?: OrchestratorDomain
+  input: string
+  onInput: (value: string) => void
+  onAsk: (value: string) => void
   onAction: InsightActions['onAction']
   onFeedback: InsightActions['onFeedback']
   insightBusy: boolean
+  feedbackError: string
+  healthNotice?: string
   onOpenSection: (destination: SectionDestination) => void
   onClose: () => void
 }) {
-  const { turns, pending, send, stop, reset } = chat
-  const [input, setInput] = useState('')
+  const { turns, pending, stop, reset } = chat
   const field = useRef<HTMLTextAreaElement>(null)
+  const title = useRef<HTMLHeadingElement>(null)
   const messages = useRef<HTMLDivElement>(null)
   const nearBottom = useRef(true)
   const lastTurn = turns.at(-1)
@@ -83,7 +97,8 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
     if (!open) return
     const sheet = dialog.current!
     sheet.showModal()
-    field.current?.focus({ preventScroll: true })
+    const focus = window.matchMedia('(pointer: coarse)').matches ? title : field
+    focus.current?.focus({ preventScroll: true })
     return () => sheet.close()
   }, [dialog, open])
   useLayoutEffect(() => {
@@ -93,14 +108,9 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
     }
     if (open) lastId.current = lastTurn?.id
   }, [open, lastTurn, pending])
-  function submit() {
-    if (!input.trim() || pending) return
-    void send(input)
-    setInput('')
-  }
   const lastStep = pending?.steps.at(-1)
   const status = pending
-    ? lastStep ? `${stepDomain(lastStep)} · ${lastStep.tool} · ${stepStatus[lastStep.status]}` : 'Ассистент готовит ответ…'
+    ? lastStep ? `${stepDomain(lastStep)} · ${lastStep.tool} · ${stepStatus[lastStep.status]}` : 'Graphite готовит ответ…'
     : lastTurn?.reply ? 'Ответ готов.' : lastTurn && !lastTurn.error ? 'Запрос остановлен.' : ''
 
   const clear = briefing?.checks.filter(check => check.status === 'clear').length ?? 0
@@ -112,13 +122,16 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
         if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose()
       }}>
     <header className="or-chat-header">
-      <div><h2 id="or-chat-title">Общий ассистент</h2><p>Опрашивает агентов разделов</p></div>
+      <div>
+        <h2 id="or-chat-title" ref={title} tabIndex={-1}>Агент Graphite</h2>
+        <p>{section ? domainNames[section] : 'Все разделы'}</p>
+      </div>
       <button type="button" className="or-link" disabled={!!pending || (!turns.length && !input)} onClick={() => {
         reset()
-        setInput('')
+        onInput('')
         field.current?.focus({ preventScroll: true })
       }}>Новый разговор</button>
-      <button type="button" className="or-icon-button" aria-label="Закрыть общего ассистента" onClick={onClose}><Icon name="close"/></button>
+      <button type="button" className="or-icon-button" aria-label="Закрыть разговор" onClick={onClose}><Icon name="close"/></button>
     </header>
     <div role="status" className="or-sr-only" aria-live="polite" aria-atomic="true">{status}</div>
     <div className="or-messages" ref={messages} onScroll={event => {
@@ -131,7 +144,7 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
         return <article className="or-turn" key={turn.id} aria-label={'Вопрос: ' + turn.question}>
           <div className="or-question"><span className="or-meta">Вы</span><p>{turn.question}</p></div>
           <div className="or-response">
-            <span className="or-meta">Ассистент</span>
+            <span className="or-meta">Graphite</span>
             {steps.length > 0 && <Timeline steps={steps} active={active}/>}
             {turn.reply ? <>
               <AssistantAnswer text={turn.reply.answer}/>
@@ -151,41 +164,44 @@ export default function Conversation({ chat, briefing, open, dialog, onAction, o
               {turn.reply.stylistProducts?.length ? <>
                 <ProductCards products={turn.reply.stylistProducts} />
                 <button className="or-link" type="button" onClick={() => onOpenSection({ domain: 'wardrobe', stylistText: turn.reply!.stylistRequest ?? turn.question, stylistProducts: turn.reply!.stylistProducts })}>
-                  Добавить в список желаний у стилиста<Icon name="arrow" size={14}/>
+                  Добавить в список желаний<Icon name="arrow" size={14}/>
                 </button>
               </> : turn.reply.stylistRequest && <button className="or-link" type="button" onClick={() => onOpenSection({ domain: 'wardrobe', stylistText: turn.reply!.stylistRequest })}>
-                Открыть стилиста и подготовить карточку заново
+                Открыть подбор покупок в гардеробе
               </button>}
               {turn.reply.trace && <TraceDetails trace={turn.reply.trace} />}
               {turn.reply.insights.length > 0 && <Insights insights={turn.reply.insights} briefing={briefing} onAction={onAction} onFeedback={onFeedback} busy={!!pending || insightBusy}/>}
               {turn.reply.notes.map((note, i) => <p className="or-note" key={i}>{note}</p>)}
-              <small className="or-route">{routes[turn.reply.route]}{turn.reply.model && ' · ' + turn.reply.model}</small>
+              <small className="or-route">{[routes[turn.reply.route], aiProviderName(turn.reply.trace?.coordinatorProvider), turn.reply.model].filter(Boolean).join(' · ')}</small>
             </> : turn.error ? <p className="or-error" role="alert">{turn.error}</p>
               : <p className="or-note">{active ? 'Готовлю ответ…' : 'Запрос остановлен.'}</p>}
           </div>
         </article>
       })}
       {!turns.length && <div className="or-opener">
-        {briefing && (briefing.insights.length ? <>
-          <h3>Сейчас я вижу:</h3>
+        <h3>Чем помочь?</h3>
+        <p>Задайте вопрос об этом или другом разделе. Черновики можно проверить и сохранить на месте.</p>
+        <div className="or-starters" role="group" aria-label="Примеры вопросов">
+          {starters[section ?? 'today'].map(prompt => <button key={prompt} type="button" onClick={() => onAsk(prompt)}>{prompt}</button>)}
+        </div>
+        {!section && briefing && (briefing.insights.length ? <>
+          <h3 className="or-opener-briefing">Из сводки на сегодня</h3>
           <ul>{briefing.insights.map(insight => <li key={insight.id}>{insight.action
             ? <button className="or-link" type="button" disabled={!!pending || insightBusy || insightExpired(insight)} onClick={event => onAction(insight, event.currentTarget)}>
               {insightExpired(insight) ? 'Подсказка устарела — обновите сводку' : insight.title}<Icon name={insight.action.kind === 'ask' ? 'answer' : 'arrow'} size={14}/>
             </button> : insight.title}</li>)}</ul>
-          <p>Или спросите что-нибудь сами.</p>
-        </> : <h3>Срочного ничего не вижу: {clear} {checkWord} в норме.</h3>)}
-        <p>Я передаю вопросы агентам разделов — календарю, финансам, тренеру, стилисту и исследователю — и собираю ответ. Черновики подтверждаются в самих разделах.</p>
-        <div className="or-starters" role="group" aria-label="Примеры вопросов">
-          {starters.map(prompt => <button key={prompt} type="button" onClick={() => void send(prompt)}>{prompt}</button>)}
-        </div>
+        </> : <p>Срочного нет. В норме {clear} {checkWord}.</p>)}
       </div>}
     </div>
-    <form className="or-composer" onSubmit={event => { event.preventDefault(); submit() }}>
-      <textarea rows={2} maxLength={askLimits.message} ref={field} aria-label="Вопрос общему ассистенту" placeholder="Спросите о своих делах…" value={input}
-        onChange={event => setInput(event.target.value)} onKeyDown={event => {
+    {feedbackError && <p className="or-error or-chat-error" role="alert">{feedbackError}</p>}
+    {healthNotice && <p className="or-provider-note" id="or-chat-health-notice">{healthNotice}</p>}
+    <form className="or-composer" onSubmit={event => { event.preventDefault(); onAsk(input) }}>
+      <textarea rows={2} maxLength={askLimits.message} ref={field} aria-label="Сообщение Graphite" placeholder="Напишите вопрос…" value={input}
+        aria-describedby={healthNotice ? 'or-chat-health-notice' : undefined}
+        onChange={event => onInput(event.target.value)} onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
-            submit()
+            onAsk(input)
           }
         }}/>
       {pending ? <button type="button" className="or-stop" onClick={stop}><span aria-hidden="true">■</span> Остановить</button>

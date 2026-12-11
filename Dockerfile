@@ -1,7 +1,8 @@
 FROM node:24-bookworm-slim AS backend-build
 WORKDIR /app/backend
 COPY backend/package.json backend/package-lock.json ./
-RUN npm ci
+# Research embeddings run on CPU, which ships with onnxruntime-node.
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci
 COPY shared/ /app/shared/
 COPY backend/tsconfig.json ./
 COPY backend/src/ ./src/
@@ -10,8 +11,12 @@ RUN npm run build && npm prune --omit=dev
 FROM node:24-bookworm-slim AS backend
 ENV NODE_ENV=production API_HOST=0.0.0.0 PORT=8787
 WORKDIR /app/backend
-RUN apt-get update && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core \
-    && rm -rf /var/lib/apt/lists/*
+# The slim image can use Node's bundled trust roots to bootstrap APT over HTTPS.
+RUN node -e "require('node:fs').writeFileSync('/tmp/debian-apt-ca.pem', require('node:tls').rootCertificates.join('\n') + '\n')" \
+    && sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::https::CaInfo=/tmp/debian-apt-ca.pem -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update \
+    && apt-get -o Acquire::https::CaInfo=/tmp/debian-apt-ca.pem -o Acquire::Retries=2 install -y --no-install-recommends fontconfig fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/* /tmp/debian-apt-ca.pem
 COPY --from=backend-build /app/backend/package.json /app/backend/package-lock.json ./
 COPY --from=backend-build /app/backend/node_modules/ ./node_modules/
 COPY --from=backend-build /app/backend/dist/ ./dist/

@@ -23,7 +23,7 @@ export type WardrobeStore = {
   openItem: (id: string) => void
   openEditor: (request: EditorRequest) => void
   openAdd: (request?: AddRequest) => void
-  openStylist: (prompt?: string) => void
+  askAssistant: (opener: HTMLElement, prompt: string) => void
   setView: (view: 'today' | 'closet' | 'looks', closetSegment?: 'items' | 'wish' | 'stats') => void
 
   ensureOutfit: (name: string, ids: string[], notes?: string, favorite?: boolean) => Promise<Outfit>

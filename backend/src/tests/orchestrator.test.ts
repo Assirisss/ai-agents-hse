@@ -562,24 +562,32 @@ test('model and delegation budgets cap a repeated sequence; abort also releases 
   await assert.rejects(stalled.ask('owner', { message: 'Продолжай' }, { signal: controller.signal }), /отменён/)
 })
 
-test('health delegation respects explicit time and location, surfaces quota and unavailable replies', async t => {
-  const health = new HealthService(new HealthStore(), {
-    configured: true, model: 'fake', unavailable: null,
-    run: async (operation, context) => {
-      assert.equal(operation, 'suggest-workout')
-      assert.ok(context?.input.operation === 'suggest-workout')
-      assert.equal(context.input.minutes, 30)
-      assert.equal(context.input.location, 'gym')
-      context.beforeSubmit()
-      return { status: 'completed', operation: 'suggest-workout', workout: { name: 'Разминка', location: 'gym', entries: [] },
-        message: 'Начните с разминки.', warnings: [], questions: [], model: 'fake', promptTokens: null, completionTokens: null, executionMs: null, delayMs: null }
+test('health delegation hands off one stored draft and surfaces quota and unavailable replies', async t => {
+  const health = new HealthService(new HealthStore(), undefined, 1, {
+    async next(messages) {
+      const request = JSON.parse(messages.at(-1)!.content)
+      assert.equal(request.message, 'Запиши ходьбу в зале 30 минут как тренировку')
+      const args = { mode: 'record', date, targetMinutes: null, workout: {
+        name: 'Ходьба', location: 'gym', entries: [{ exerciseId: 'walking', name: 'Ходьба',
+          kind: 'cardio', bodyweight: false, sets: [], minutes: 30, distanceKm: null }],
+      } }
+      return { content: '', calls: [{ id: 'call-workout', name: 'prepare_workout', arguments: JSON.stringify(args) }] }
     },
-  }, 1)
+  })
   t.after(() => health.close())
-  const app = service(t, { health }), message = 'Предложи тренировку в зале на 30 минут'
+  const app = service(t, { health }), message = 'Запиши ходьбу в зале 30 минут как тренировку'
   const first = await app.ask('owner', { message })
   assert.equal(first.steps[0].status, 'ok')
-  assert.match(first.answer, /Разминка/)
+  assert.equal(first.drafts[0].domain, 'health')
+  const pendingDrafts = [{ domain: 'health' as const, id: first.drafts[0].id }]
+  const handoff = await app.ask('owner', { message: 'Подтверди этот черновик', pendingDrafts })
+  assert.deepEqual(handoff.drafts, first.drafts)
+  const other = await app.ask('demo', { message: 'Подтверди этот черновик', pendingDrafts })
+  assert.deepEqual(other.drafts, [])
+  const draft = health.store.draft('owner', first.drafts[0].id)
+  assert.ok(draft?.kind === 'workouts')
+  assert.equal(draft.workout.location, 'gym')
+  assert.equal(draft.workout.entries[0].minutes, 30)
   const limited = await app.ask('owner', { message })
   assert.equal(limited.steps[0].status, 'error')
   assert.match(limited.answer, /лимит/)
@@ -763,13 +771,13 @@ test('research limits and finance unavailability reach the coordinator as struct
   assert.equal(reply.trace.steps[1].usage?.modelCalls, 0)
 })
 
-test('public research gets external sources, window search reaches planning and diary keeps day and text', async t => {
+test('public research gets external sources, window search reaches planning and a diary read stays local', async t => {
   const planning = planningService(t), research = new ResearchService(new KnowledgeStore(':memory:'), { now })
   t.after(() => research.close())
   const run = t.mock.method(research, 'research', async () => { throw new Error('offline') })
   const health = new HealthService(new HealthStore())
   t.after(() => health.close())
-  const diary = t.mock.method(health, 'assist')
+  const diary = t.mock.method(health.coach, 'chat')
   const svc = service(t, { planning, research, health })
   for (const message of ['Найди статьи о питании после бега', 'Найди в интернете обзор календарей']) {
     await svc.ask('owner', { message })
@@ -779,8 +787,10 @@ test('public research gets external sources, window search reaches planning and 
   assert.match(reply.answer, /Свободные окна/)
   assert.deepEqual(reply.drafts, [])
   const question = 'Сколько калорий я записал сегодня?'
-  await svc.ask('owner', { message: question })
-  assert.deepEqual(diary.mock.calls[0].arguments.slice(1, 3), ['explain-progress', { text: question, to: date, days: 1 }])
+  const healthReply = await svc.ask('owner', { message: question })
+  assert.ok(healthReply.answer.includes(date))
+  assert.match(healthReply.answer, /нет записей питания/)
+  assert.equal(diary.mock.callCount(), 0)
 })
 
 test('manual refresh and a new draft invalidate only the selected profile briefing', async t => {

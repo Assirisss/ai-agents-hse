@@ -67,7 +67,7 @@
 }
 .w-tabs button:hover { color: var(--text); }
 .w-tabs button.is-on { background: var(--bone); color: #12110f; }
-.w-actions { display: flex; justify-content: flex-end; }
+.w-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 /* ---------- Кнопки ---------- */
 .w-btn {
@@ -421,19 +421,7 @@ select.w-in { padding-right: 6px; }
 .w-tray-it.is-on .w-studio { box-shadow: 0 0 0 1.5px var(--brass); }
 .w-tray-it i { position: absolute; top: 5px; right: 5px; width: 18px; height: 18px; border-radius: 50%; background: var(--brass); color: #17130d; font-style: normal; font-size: 11px; display: grid; place-items: center; }
 
-/* ---------- Стилист ---------- */
-.w-orb {
-  position: fixed; right: 28px; bottom: 28px; z-index: 50; display: flex; align-items: center; gap: 10px;
-  height: 52px; padding: 0 8px 0 18px; border-radius: 999px; border: 1px solid rgba(201, 164, 106, .4);
-  background: linear-gradient(135deg, #2a241b, #1a1815); color: var(--text);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, .55), 0 0 0 6px rgba(201, 164, 106, .06);
-  transition: transform .25s var(--ease), box-shadow .25s;
-}
-.w-orb:hover { transform: translateY(-2px); box-shadow: 0 22px 60px rgba(0, 0, 0, .6), 0 0 0 8px rgba(201, 164, 106, .1); }
-.w-orb-spark { color: var(--brass); font-size: 18px; animation: w-twinkle 3s ease-in-out infinite; }
-@keyframes w-twinkle { 50% { opacity: .55; transform: rotate(20deg) scale(.9); } }
-.w-orb kbd { font: 11px var(--mono); color: var(--faint); padding: 5px 8px; border-radius: 999px; background: rgba(255, 255, 255, .06); }
-
+/* ---------- Подбор вещей и фото ---------- */
 .w-stylist {
   position: fixed; top: 16px; right: 16px; bottom: 16px; z-index: 75; width: 440px; display: flex; flex-direction: column;
   background: var(--surface); border: 1px solid var(--line-2); border-radius: 24px; box-shadow: 0 40px 120px rgba(0, 0, 0, .6);

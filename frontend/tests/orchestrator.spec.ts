@@ -9,6 +9,202 @@ import { OrchestratorStore } from '../../backend/src/orchestrator/store.js'
 import { SecretBox } from '../../backend/src/planning/secrets.js'
 import { PlanningService } from '../../backend/src/planning/service.js'
 import { PlanningStore } from '../../backend/src/planning/store.js'
+import type { OrchestratorAskRequest, OrchestratorReply } from '../../shared/orchestrator'
+import type { CoachDraft } from '../../shared/health-agent'
+import type { HealthCapabilities, HealthState } from '../../shared/health'
+
+const assistantName = 'Агент Graphite'
+const noUsage = { modelCalls: 0, promptTokens: null, completionTokens: null, costUsd: null }
+function streamedReply(message: string, answer: string, drafts: OrchestratorReply['drafts'] = [], model?: { provider: string; id: string }) {
+  const route = model ? 'agent' : 'rules'
+  const usage = model ? { ...noUsage, modelCalls: 1 } : noUsage
+  const reply: OrchestratorReply = {
+    id: 'fixture', message, answer, modelSafeAnswer: answer, route, steps: [], drafts, insights: [],
+    model: model?.id ?? null, notes: [], createdAt: '2026-12-09T08:00:00Z',
+    trace: { runId: 'fixture', route, coordinatorModel: model?.id ?? null, coordinatorProvider: model?.provider, usage, coordinator: usage,
+      steps: [], durationMs: 0, fallbackReason: null },
+  }
+  return { contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'result', reply }) + '\n' }
+}
+
+test('one agent keeps an active request and an unsent follow-up across sections', async ({ page }) => {
+  const received = Promise.withResolvers<void>()
+  const finishFirst = Promise.withResolvers<void>()
+  const requests: OrchestratorAskRequest[] = []
+  const askProfile: string[] = []
+  await page.route('**/api/**', route => route.fulfill({ status: 503, json: { error: 'Изолированная проверка' } }))
+  await page.route('**/api/orchestrator/ask/stream?*', async route => {
+    const request = route.request().postDataJSON() as OrchestratorAskRequest
+    requests.push(request)
+    askProfile.push(new URL(route.request().url()).searchParams.get('profileId') ?? '')
+    if (requests.length === 1) {
+      received.resolve()
+      await finishFirst.promise
+    }
+    const firstTurn = requests.length === 1
+    const model = firstTurn ? { provider: 'polza', id: 'test/coordinator' } : undefined
+    await route.fulfill(streamedReply(request.message, firstTurn ? 'Ответ первого раздела' : 'Ответ на продолжение', [], model))
+  })
+  const launcher = page.getByRole('button', { name: assistantName })
+  const chat = page.getByRole('dialog', { name: assistantName })
+  const input = chat.getByRole('textbox', { name: 'Сообщение Graphite' })
+  const navigation = page.getByRole('navigation', { name: 'Разделы Graphite' })
+  const first = 'Какой у меня прогресс?'
+  const followup = 'А за прошлую неделю?'
+  try {
+    await page.goto('/?section=health&financeProfile=demo')
+    await page.keyboard.press('Control+k')
+    await expect(chat.getByText('Спорт и питание', { exact: true })).toBeVisible()
+    await input.fill(first)
+    await input.press('Enter')
+    await received.promise
+    await input.fill(followup)
+    await chat.getByRole('button', { name: 'Закрыть разговор' }).click()
+    await navigation.getByRole('button', { name: 'Исследование' }).click()
+    await expect(page.getByRole('heading', { name: 'Исследование', exact: true })).toBeVisible()
+    await expect(launcher).toHaveAccessibleDescription('Готовит ответ')
+    await launcher.click()
+    await expect(input).toHaveValue(followup)
+    await expect(chat.getByRole('button', { name: 'Остановить' })).toBeVisible()
+    finishFirst.resolve()
+    await expect(chat.getByText('Ответ первого раздела')).toBeVisible()
+    await expect(chat.getByText('агент · Polza AI · test/coordinator', { exact: true })).toBeVisible()
+    await chat.getByText('Детали', { exact: true }).click()
+    await expect(chat.getByText(/Координатор · Polza AI · test\/coordinator/)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(launcher).toBeFocused()
+    await navigation.getByRole('button', { name: 'Дела и календарь' }).click()
+    await page.getByRole('button', { name: 'Спросить Graphite' }).click()
+    await expect(chat.getByText('Дела и календарь', { exact: true })).toBeVisible()
+    await expect(chat.getByText('Ответ первого раздела')).toBeVisible()
+    await input.press('Enter')
+    await expect(chat.getByText('Ответ на продолжение')).toBeVisible()
+    expect(requests.map(request => request.section)).toEqual(['health', 'planning'])
+    expect(requests[1].conversationId).toBe(requests[0].conversationId)
+    expect(requests[1].history).toEqual([{ role: 'user', content: first }, { role: 'assistant', content: 'Ответ первого раздела' }])
+    expect(askProfile).toEqual(['demo', 'demo'])
+    await page.reload()
+    await launcher.click()
+    await expect(chat.getByText('Ответ первого раздела')).toBeVisible()
+    await expect(chat.getByText('Ответ на продолжение')).toBeVisible()
+  } finally { finishFirst.resolve() }
+})
+
+for (const [provider, providerName, hasDisclosure] of [
+  ['polza', 'Polza AI', true], ['openrouter', 'OpenRouter', true], ['runpod', 'Runpod', false],
+] as const) {
+  test(`Today and the health photo tool show the configured health provider ${providerName}`, async ({ page }) => {
+    const date = '2026-12-09'
+    const draft: CoachDraft = {
+      kind: 'workouts', id: 'f5dded43-7743-40bb-a460-3edeecf5be40', savedId: null, date,
+      targetMinutes: 20, workout: { name: 'Прогулка вечером', location: 'home', entries: [
+        { name: 'Ходьба', exerciseId: 'walking', kind: 'cardio', bodyweight: false, sets: [], minutes: 20, distanceKm: null },
+      ] },
+    }
+    const state: HealthState = {
+      exercises: [{ id: 'walking', name: 'Ходьба', kind: 'cardio', bodyweight: false }],
+      products: [], workouts: [], templates: [], meals: [], wellbeing: [],
+      settings: { timeZone: 'Europe/Moscow', goals: { calories: null, protein: null, carbs: null, fat: null } },
+    }
+    const visitedDrafts: string[] = []
+    const capabilities: HealthCapabilities = {
+      ai: true, photoAttachments: true, provider, model: 'test/sport-model', aiUnavailable: null,
+      monthlyRequests: { used: 0, limit: 100 },
+    }
+    await page.route('**/api/**', route => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/sport/state') return route.fulfill({ json: state })
+      if (url.pathname === '/api/sport/capabilities') return route.fulfill({ json: capabilities })
+      if (url.pathname.startsWith('/api/sport/agent/drafts/')) {
+        visitedDrafts.push(url.pathname.split('/').at(-1)!)
+        expect(url.searchParams.get('profileId')).toBe('demo')
+        return route.fulfill({ json: draft })
+      }
+      if (url.pathname === '/api/orchestrator/ask/stream') {
+        const request = route.request().postDataJSON() as OrchestratorAskRequest
+        expect(request.section).toBeUndefined()
+        return route.fulfill(streamedReply(request.message, 'Подготовил черновик прогулки.', [
+          { id: draft.id, domain: 'health', title: draft.workout.name, confirmIn: 'Спорт и питание' },
+        ]))
+      }
+      return route.fulfill({ status: 503, json: { error: 'Изолированная проверка' } })
+    })
+    await page.goto('/?section=assistant&financeProfile=demo')
+    const question = page.getByRole('textbox', { name: 'Первый вопрос Graphite' })
+    const disclosure = hasDisclosure
+      ? `Если для ответа о спорте или питании понадобится модель, Graphite передаст вопрос и нужные данные дневника в ${providerName}.`
+      : ''
+    await expect(question).toHaveAccessibleDescription(disclosure)
+    await question.fill('Запланируй прогулку на вечер')
+    await page.getByRole('button', { name: 'Спросить Graphite' }).click()
+    const chat = page.getByRole('dialog', { name: assistantName })
+    await expect(chat.getByRole('textbox', { name: 'Сообщение Graphite' })).toHaveAccessibleDescription(disclosure)
+    const draftLink = chat.getByRole('button', { name: /Открыть черновик в разделе/ })
+    await draftLink.click()
+    expect(new URL(page.url()).searchParams.get('draftId')).toBe(draft.id)
+    const sheet = page.getByRole('dialog', { name: 'Проверка черновика' })
+    await expect(sheet.getByRole('heading', { name: draft.workout.name })).toBeVisible()
+    await page.reload()
+    await expect(sheet.getByRole('heading', { name: draft.workout.name })).toBeVisible()
+    await sheet.getByRole('button', { name: 'Закрыть' }).click()
+    await page.getByRole('button', { name: assistantName }).click()
+    await draftLink.click()
+    await expect(sheet.getByRole('heading', { name: draft.workout.name })).toBeVisible()
+    expect(visitedDrafts.every(id => id === draft.id)).toBe(true)
+    await sheet.getByRole('button', { name: 'Закрыть' }).click()
+    await page.getByRole('button', { name: 'Разобрать фото еды' }).click()
+    const photo = page.getByRole('dialog', { name: 'Разбор фото еды' })
+    await expect(photo.getByText(`Модель через ${providerName} · test/sport-model`)).toBeVisible()
+    await expect(photo.getByRole('textbox', { name: 'Уточнение к фото' })).toHaveAccessibleDescription(
+      hasDisclosure ? `При разборе фото и уточнения передаются в ${providerName}.` : '',
+    )
+  })
+}
+
+test('the mobile workspace gives demo users one agent and never reads the personal wardrobe', async ({ page }) => {
+  const wardrobeRequests: string[] = []
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.startsWith('/api/wardrobe')) wardrobeRequests.push(path)
+    return route.fulfill({ status: 503, json: { error: 'Изолированная проверка' } })
+  })
+  await page.goto('/?section=wardrobe&financeProfile=demo')
+  const nav = page.getByRole('navigation', { name: 'Разделы Graphite' })
+  await expect(nav.getByRole('button')).toHaveCount(6)
+  await expect(page.getByText(/В демонстрационном профиле нет гардероба/)).toBeVisible()
+  const launcher = page.getByRole('button', { name: assistantName })
+  await launcher.click()
+  const chat = page.getByRole('dialog', { name: assistantName })
+  await expect(chat.getByRole('textbox', { name: 'Сообщение Graphite' })).toBeInViewport()
+  expect(Math.round((await chat.boundingBox())?.width ?? 0)).toBe(360)
+  await chat.getByRole('button', { name: 'Закрыть разговор' }).click()
+  await nav.getByRole('button', { name: 'Исследование' }).click()
+  await expect(launcher).toBeInViewport()
+  await nav.getByRole('button', { name: 'Гардероб' }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Открыть личный профиль' })).toBeVisible()
+  expect(wardrobeRequests).toEqual([])
+})
+
+test('wardrobe tools show the configured providers for chat and photo recognition', async ({ page }) => {
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.startsWith('/api/wardrobe/data/')) return route.fulfill({ json: [] })
+    if (path === '/api/wardrobe/agent/capabilities') return route.fulfill({
+      json: { configured: true, provider: 'polza', tools: [], vision: { configured: true, provider: 'polza' } },
+    })
+    if (path === '/api/wardrobe/photos/capabilities') return route.fulfill({ json: { configured: false } })
+    return route.fulfill({ status: 404, json: {} })
+  })
+  await page.goto('/?section=wardrobe')
+  await page.getByRole('button', { name: 'Подбор и фото' }).click()
+  const drawer = page.getByRole('complementary', { name: 'Подбор вещей и фото' })
+  await expect(drawer).toContainText('Polza AI')
+  await drawer.getByRole('button', { name: 'Закрыть подбор' }).click()
+  await page.locator('.w-head').getByRole('button', { name: 'Добавить вещи', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Добавить вещи' })).toContainText('распознавание включено (Polza AI)')
+})
 
 for (const domain of ['planning', 'finance'] as const) {
   test(`drawer opens the exact ${domain} draft in the demo profile after reload and Back`, async ({ page }) => {
@@ -29,8 +225,8 @@ for (const domain of ['planning', 'finance'] as const) {
         await route.fulfill({ status: response.statusCode, contentType: String(response.headers['content-type']), body: response.body })
       })
       await page.goto('/?section=assistant&financeProfile=demo')
-      await page.getByRole('button', { name: 'Открыть общего ассистента' }).click()
-      const input = page.getByRole('textbox', { name: 'Вопрос общему ассистенту' })
+      await page.getByRole('button', { name: 'Агент Graphite' }).click()
+      const input = page.getByRole('textbox', { name: 'Сообщение Graphite' })
       await expect(input).toHaveAttribute('maxlength', '1000')
       await input.fill(domain === 'planning' ? 'Запланируй тренировку 2026-12-09 с 16:00 до 16:45' : '/expense 123,45 обед')
       await page.getByRole('button', { name: 'Отправить вопрос' }).click()
@@ -57,7 +253,9 @@ for (const domain of ['planning', 'finance'] as const) {
         await expect(panel.getByLabel('Сумма, ₽', { exact: true })).toHaveValue('123,45')
       }
       await page.goBack()
-      await expect(page.getByRole('button', { name: 'Открыть общего ассистента' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Сегодня', exact: true })).toHaveAttribute('aria-current', 'page')
+      await page.getByRole('button', { name: 'Агент Graphite' }).click()
+      await expect(page.getByRole('dialog', { name: 'Агент Graphite' }).getByRole('button', { name: /Открыть черновик в разделе/ })).toBeVisible()
     } finally { await api.close() }
   })
 }
@@ -94,10 +292,10 @@ test('finance insights compare the displayed periods, open exact duplicate recor
     await page.goto('/?section=assistant&financeProfile=demo')
     await expect(page.locator('.or-insights').getByText('Расходы выросли на 100% к сопоставимому периоду прошлого месяца.')).toBeVisible()
     await page.getByRole('button', { name: 'Разобрать расходы', exact: true }).click()
-    const chat = page.getByRole('dialog', { name: 'Общий ассистент' })
+    const chat = page.getByRole('dialog', { name: 'Агент Graphite' })
     await expect(chat.getByText(/За 2026-03-01 — 2026-03-28 учтено расходов/)).toBeVisible()
     await expect(chat.getByRole('button', { name: /Расходы 2026-03-01 — 2026-03-28 · операций: 1/ })).toBeVisible()
-    await chat.getByRole('button', { name: 'Закрыть общего ассистента' }).click()
+    await chat.getByRole('button', { name: 'Закрыть разговор' }).click()
 
     await page.getByRole('button', { name: 'Сверить операции', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Операции · 2' })).toBeVisible()
@@ -136,6 +334,9 @@ test('calendar offers payment and two checked time blocks without a chat request
     const before = await finance.state('demo')
     await page.route('**/api/**', async route => {
       const request = route.request(), url = new URL(request.url())
+      if (url.pathname === '/api/planning/capabilities') return route.fulfill({
+        json: { ...planning.capabilities(), ai: { configured: true, provider: 'polza', model: 'test/calendar-model' } },
+      })
       if (!/^\/api\/(orchestrator|finance|planning)\//.test(url.pathname)) return route.fulfill({ status: 404, json: {} })
       const payload = request.postData() ?? undefined
       const response = await api.inject({ method: request.method() as 'GET' | 'POST',
@@ -181,5 +382,7 @@ test('calendar offers payment and two checked time blocks without a chat request
     expect(planning.store.task('demo', payment.planningTaskId)?.status).toBe('done')
     await page.goBack()
     await expect(calendar.getByRole('button', { name: /Уже оплатил/ })).toHaveCount(0)
+    await page.getByRole('tab', { name: 'Настройки' }).click()
+    await expect(page.getByText(/Подключена модель test\/calendar-model \(Polza AI\)/)).toBeVisible()
   } finally { await api.close(); planning.close() }
 })

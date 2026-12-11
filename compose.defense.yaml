@@ -1,0 +1,48 @@
+services:
+  postgres:
+    ports: !reset []
+
+  searxng:
+    ports: !reset []
+
+  backend:
+    build: !reset null
+    image: graphite-defense-backend:${GRAPHITE_DEMO_IMAGE_TAG:-20261211}
+    pull_policy: never
+    environment:
+      PLANNING_PUBLIC_URL: https://${GRAPHITE_DEMO_HOST:?set GRAPHITE_DEMO_HOST}
+
+  frontend:
+    build: !reset null
+    image: graphite-defense-frontend:${GRAPHITE_DEMO_IMAGE_TAG:-20261211}
+    pull_policy: never
+    ports: !reset []
+
+  finance-worker:
+    build: !reset null
+    image: graphite-defense-backend:${GRAPHITE_DEMO_IMAGE_TAG:-20261211}
+    pull_policy: never
+    environment:
+      PLANNING_PUBLIC_URL: https://${GRAPHITE_DEMO_HOST:?set GRAPHITE_DEMO_HOST}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      GRAPHITE_DEMO_HOST: ${GRAPHITE_DEMO_HOST:?set GRAPHITE_DEMO_HOST}
+      GRAPHITE_DEMO_USER: ${GRAPHITE_DEMO_USER:?set GRAPHITE_DEMO_USER}
+      GRAPHITE_DEMO_PASSWORD_HASH: ${GRAPHITE_DEMO_PASSWORD_HASH:?set GRAPHITE_DEMO_PASSWORD_HASH}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/defense.Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

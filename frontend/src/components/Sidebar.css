@@ -24,12 +24,33 @@
   -webkit-font-smoothing: antialiased;
 }
 
-.lockup { display: flex; align-items: center; gap: 10px; padding: 0 10px 20px; }
-.brand-mark { width: 22px; height: 22px; flex: none; }
+.lockup { display: flex; align-items: center; gap: 8px; padding: 0 10px 24px; }
+.brand-mark { width: 28px; height: 28px; flex: none; }
 .brand-mark path { stroke: var(--sb-faint); }
 .brand-mark circle:first-of-type { fill: var(--sb-text); }
 .brand-mark circle:last-of-type { fill: var(--sb-brass); filter: drop-shadow(0 0 4px rgba(201, 164, 106, .45)); }
-.wordmark { white-space: nowrap; font-family: 'Prata', 'Times New Roman', serif; font-size: 16px; font-weight: 400; letter-spacing: -0.01em; color: var(--sb-text); }
+.wordmark { white-space: nowrap; font-family: 'Prata', 'Times New Roman', serif; font-size: 24px; font-weight: 400; letter-spacing: -0.05em; color: var(--sb-text); }
+
+.graphite-launch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  margin-bottom: 18px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--sb-brass) 42%, var(--sb-bg));
+  border-radius: 12px;
+  background: linear-gradient(120deg, #282217, #181613);
+  color: var(--sb-text);
+  text-align: left;
+}
+.graphite-launch:hover, .graphite-launch:focus-visible { border-color: var(--sb-brass); }
+.graphite-launch:focus-visible { outline: 1px solid var(--sb-brass); outline-offset: 3px; }
+.graphite-launch svg { flex: none; color: var(--sb-brass); }
+.graphite-launch span { flex: 1; min-width: 0; }
+.graphite-launch strong { display: block; font-weight: 600; }
+.graphite-launch small { display: block; margin-top: 3px; color: var(--sb-muted); font-size: 10.5px; white-space: nowrap; }
+.graphite-launch kbd { padding: 3px 4px; border: 1px solid #ffffff20; border-radius: 5px; color: var(--sb-muted); font: 10px 'IBM Plex Mono', ui-monospace, monospace; white-space: nowrap; }
 
 .section-nav { display: flex; flex-direction: column; gap: 2px; }
 .nav-item {
@@ -63,31 +84,26 @@
 .nav-icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: stroke .2s var(--sb-ease); }
 .nav-item.active .nav-icon { stroke: var(--sb-brass); }
 
-.sidebar-divider { height: 1px; margin: 14px 8px; background: var(--sb-line); }
-.nav-caption {
-  margin: 0;
-  padding: 0 10px 8px;
-  color: var(--sb-faint);
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
-  font-size: 10.5px;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-}
-.sidebar-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: auto;
-  padding: 0 10px;
-  color: var(--sb-faint);
-}
-.sidebar-footer .mono { font: 11px 'IBM Plex Mono', ui-monospace, monospace; color: var(--sb-faint); }
-
 @media (max-width: 760px) {
-  .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--sb-line); padding: 12px 16px; gap: 8px; }
-  .lockup { padding: 0 4px 8px; }
-  .section-nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }
-  .nav-item { width: auto; flex: 1 1 auto; font-size: 13px; min-height: 40px; }
+  .sidebar {
+    position: sticky;
+    z-index: 4;
+    top: 0;
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    border-right: none;
+    border-bottom: 1px solid var(--sb-line);
+    padding: max(9px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  }
+  .lockup { padding: 0 2px; }
+  .wordmark { font-size: 22px; }
+  .graphite-launch { margin: 0; gap: 7px; min-height: 44px; padding-inline: 10px; }
+  .graphite-launch small, .graphite-launch kbd { display: none; }
+  .section-nav { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+  .nav-item { min-height: 42px; gap: 6px; padding: 5px 6px; font-size: 12px; line-height: 1.17; }
   .nav-item.active::before { display: none; }
-  .sidebar-divider, .nav-caption, .sidebar-footer { display: none; }
+  .nav-icon { width: 15px; height: 15px; }
 }
