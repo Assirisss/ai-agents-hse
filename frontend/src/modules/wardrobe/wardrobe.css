@@ -183,7 +183,7 @@
 .w-ev-title { font-weight: 500; display: flex; align-items: center; gap: 8px; }
 .w-ev-key { font: 10.5px var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--brass); border: 1px solid rgba(201, 164, 106, .4); padding: 1px 6px; border-radius: 6px; }
 .w-ev-place { color: var(--faint); font-size: 13px; }
-.w-ev-fit { margin-top: 6px; font-size: 13px; color: var(--ok); display: flex; gap: 6px; }
+.w-ev-fit { margin-top: 6px; font-size: 13px; color: var(--muted); }
 .w-ev-empty { display: block; color: var(--muted); }
 .w-reasons { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .w-reasons li { display: grid; grid-template-columns: 82px 1fr; gap: 10px; font-size: 13.5px; }

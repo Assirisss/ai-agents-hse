@@ -78,8 +78,8 @@ export function formality(item: Garment): number {
 
 const NEUTRAL = new Set<GarmentColor>(['black', 'white', 'grey', 'beige', 'brown', 'blue'])
 const colorWord: Record<GarmentColor, string> = {
-  black: 'чёрный', white: 'белый', grey: 'серый', beige: 'молочный', brown: 'коричневый', blue: 'синий', green: 'зелёный',
-  red: 'красный', pink: 'розовый', yellow: 'жёлтый', purple: 'фиолетовый', multicolor: 'яркий',
+  black: 'чёрный', white: 'белый', grey: 'серый', beige: 'бежевый', brown: 'коричневый', blue: 'синий', green: 'зелёный',
+  red: 'красный', pink: 'розовый', yellow: 'жёлтый', purple: 'фиолетовый', multicolor: 'разноцветный',
 }
 export const colorHex = (color: GarmentColor) => colors[color].value ?? 'conic-gradient(#d9bd65, #bc514c, #9b83ad, #52769d, #6c7c59, #d9bd65)'
 
@@ -130,8 +130,8 @@ export type DayContext = { date: string; weather?: WardrobeWeatherDay; events: O
 export function eventTone(title: string): Tone {
   const t = title.toLocaleLowerCase('ru').replaceAll('ё', 'е')
   if (/защит|собеседован|презентац|экзамен|конференц|совещан|выступлен|переговор|комисс|интервью|доклад|встреч с (руковод|научн|клиент|инвест)/.test(t)) return 'formal'
-  if (/ужин|свидан|театр|ресторан|вечерин|концерт|бар\b|кино|день рожд|праздн/.test(t)) return 'evening'
-  if (/спорт|трениров|зал\b|бег|йог|футбол|бассейн|фитнес|пробежк/.test(t)) return 'sport'
+  if (/ужин|свидан|театр|ресторан|вечерин|концерт|(?:^|[^а-я])бар(?![а-я])|кино|день рожд|праздн/.test(t)) return 'evening'
+  if (/спорт|трениров|(?:^|[^а-я])зал(?![а-я])|бег|йог|футбол|бассейн|фитнес|пробежк/.test(t)) return 'sport'
   return 'casual'
 }
 const toneRank: Record<Tone, number> = { formal: 3, evening: 2, sport: 0, casual: 1 }
@@ -158,14 +158,15 @@ export function tempRange(weather: WardrobeWeatherDay) {
 }
 
 export function weatherAdvice(weather: WardrobeWeatherDay | undefined, garments: Garment[]) {
-  if (!weather) return 'Прогноз недоступен: подбираю по календарю и сезону.'
-  const temp = effectiveTemp(weather)!
-  const need = outerNeed(temp)
-  const warmest = Math.max(0, ...garments.filter(item => item.category === 'outerwear').map(warmth))
-  const layer = temp <= 5 ? 'плотный трикотаж под верхний слой' : temp <= 15 ? 'лёгкий верхний слой' : 'можно без верхнего слоя'
-  const wet = weather.snow ? ', снег: закрытая обувь' : weather.rain ? ', дождь: что-то непромокаемое' : ''
-  if (need >= 2.2 && warmest < need - .5) return `Нужна тёплая куртка, а в гардеробе её нет. Пока ${layer}${wet}.`
-  return `${layer[0].toUpperCase()}${layer.slice(1)}${wet}.`
+  if (!weather) return 'Без прогноза ориентируюсь на календарь и гардероб.'
+  const need = outerNeed(effectiveTemp(weather))
+  const wet = weather.snow ? ' Для снега пригодится закрытая обувь.' : weather.rain ? ' На случай дождя пригодится зонт или непромокаемый слой.' : ''
+  if (!need) return `По температуре можно обойтись без верхней одежды.${wet}`
+  const distance = (item: Garment) => Math.abs(warmth(item) - need) + Math.max(0, need - warmth(item))
+  const outer = garments.filter(item => item.category === 'outerwear').sort((a, b) => distance(a) - distance(b))[0]
+  if (!outer) return `По прогнозу пригодится верхняя одежда. В гардеробе эта категория пока пуста.${wet}`
+  const layer = warmth(outer) < need - .3 ? ' Для долгой прогулки может понадобиться более тёплый слой.' : ''
+  return `Из гардероба можно взять «${outer.name}».${layer}${wet}`
 }
 
 /* ---------- Suggestions ---------- */
@@ -179,16 +180,30 @@ type Combo = { top?: Garment; bottom?: Garment; dress?: Garment; outer?: Garment
 type Weights = { rotation: number; accent: number; warm: number }
 
 const comboKey = (ids: string[]) => JSON.stringify([...new Set(ids)].sort())
-const lower = (value: string) => value.charAt(0).toLocaleLowerCase('ru') + value.slice(1)
 
 function itemsOf(combo: Combo) { return [combo.outer, combo.top, combo.dress, combo.bottom].filter((item): item is Garment => !!item) }
 
+const baseCategories: ReadonlySet<Category> = new Set(['tops', 'bottoms', 'dresses'])
+
+export function hasOutfitBase(items: Garment[]) {
+  const categories = new Set(items.map(item => item.category))
+  return categories.has('dresses') || (categories.has('tops') && categories.has('bottoms'))
+}
+
+function outfitFormality(items: Garment[]) {
+  let sum = 0, weight = 0
+  for (const item of items) {
+    const contribution = item.category === 'outerwear' ? .5 : baseCategories.has(item.category) ? 1 : 0
+    sum += contribution * formality(item)
+    weight += contribution
+  }
+  return sum / Math.max(1, weight)
+}
+
 function scoreCombo(combo: Combo, target: number, temp: number | null, stats: Map<string, WearStat>, weights: Weights, rain: boolean) {
   const items = itemsOf(combo)
-  const main = [combo.top, combo.dress, combo.bottom].filter((item): item is Garment => !!item)
   let score = 0
-  const form = (main.reduce((sum, item) => sum + formality(item), 0) + (combo.outer ? formality(combo.outer) * .5 : 0)) / (main.length + (combo.outer ? .5 : 0))
-  score -= 1.6 * Math.abs(form - target)
+  score -= 1.6 * Math.abs(outfitFormality(items) - target)
   const need = outerNeed(temp)
   if (need > 0) {
     if (!combo.outer) score -= 2.6 * need
@@ -227,42 +242,51 @@ function pickExtra(pool: Garment[], current: Garment[], temp: number | null, sta
   })[0]
 }
 
-function describe(combo: Combo, extras: Garment[], strategy: string, ctx: DayContext, stats: Map<string, WearStat>, tone: Tone): Omit<Suggestion, 'key' | 'garmentIds' | 'name'> {
-  const items = itemsOf(combo)
-  const all = [...items, ...extras]
+function describe(items: Garment[], strategy: string, ctx: DayContext, stats: Map<string, WearStat>): Omit<Suggestion, 'key' | 'garmentIds' | 'name'> {
   const reasons: Reason[] = []
+  const outer = items.filter(item => item.category === 'outerwear').sort((a, b) => warmth(b) - warmth(a))[0]
+  const form = outfitFormality(items)
+  const fits = ctx.events.map(event => {
+    const tone = eventTone(event.title)
+    let fit: string
+    if (tone === 'formal') fit = form >= .5 ? 'У комплекта более строгий силуэт' : 'Для делового дресс-кода может понадобиться более строгий комплект'
+    else if (tone === 'evening') fit = form >= .5 ? 'Сдержанный комплект для вечера' : 'Повседневный комплект для неформального вечера'
+    else if (tone === 'sport') fit = 'Если нужна спортивная форма, возьми её отдельно'
+    else fit = form >= .5 ? 'Комплект с более строгой основой' : 'Повседневный комплект'
+    return { time: eventTime(event), title: event.title, fit }
+  })
   const key = keyEvent(ctx.events)
-  const upper = combo.top ?? combo.dress
   if (key) {
-    const title = `«${key.title}» в ${eventTime(key)}`
-    const t = eventTone(key.title)
-    reasons.push({ kind: 'Событие', text: t === 'formal' && combo.bottom && upper
-      ? `${title}: ${lower(combo.bottom.name)} задают собранность, ${lower(upper.name)} мягче пиджака`
-      : t === 'evening' && combo.outer && upper ? `${title}: снимешь ${lower(combo.outer.name)}, останется ${lower(upper.name)}`
-      : t === 'sport' ? `${title}: удобно добраться, форму возьми отдельно` : `${title}: удобно и без лишней формальности` })
-  } else reasons.push({ kind: 'Событие', text: tone === 'casual' ? 'В календаре на этот день пусто, поэтому главное удобство' : 'Обычный день' })
+    const fit = fits[ctx.events.indexOf(key)]
+    const time = key.allDay ? '' : ` в ${fit.time}`
+    const base = items.filter(item => baseCategories.has(item.category)).map(item => `«${item.name}»`)
+    const composition = base.length ? ` Основа комплекта — ${new Intl.ListFormat('ru').format(base)}.` : ''
+    reasons.push({ kind: 'Событие', text: `«${fit.title}»${time}.${composition}` })
+  }
   if (ctx.weather) {
     const temp = effectiveTemp(ctx.weather)
     const need = outerNeed(temp)
     const wet = ctx.weather.snow ? ', снег' : ctx.weather.rain ? ', дождь' : ''
     const head = `${tempRange(ctx.weather)}${wet}`
-    reasons.push({ kind: 'Погода', text: combo.outer
-      ? `${head}: ${lower(combo.outer.name)} ${warmth(combo.outer) >= need - .3 ? 'закрывает холод' : 'тонковат, поэтому под него плотный верх'}`
-      : need > 0 ? `${head}: подходящей верхней одежды не нашлось` : `${head}: можно без верхнего слоя` })
+    reasons.push({ kind: 'Погода', text: outer
+      ? `${head}. Верхний слой — «${outer.name}».${warmth(outer) < need - .3 ? ' Для долгой прогулки может понадобиться более тёплый слой.' : ''}`
+      : `${head}. ${need > 0 ? 'В комплекте нет верхней одежды, а по прогнозу она пригодится.' : 'По температуре можно обойтись без верхней одежды.'}` })
   }
-  const accents = items.filter(item => !NEUTRAL.has(item.color))
-  reasons.push({ kind: 'Цвет', text: `${paletteText(items)}: ${accents.length === 0 ? 'спокойная гамма, сочетается без усилий' : accents.length === 1 ? `${colorWord[accents[0].color]} работает единственным акцентом` : 'смелое сочетание оттенков'}` })
+  const accents = [...new Set(items.map(item => item.color).filter(color => !NEUTRAL.has(color)))]
+  const vibe = paletteText(items)
+  reasons.push({ kind: 'Цвет', text: `${vibe}. ${accents.length === 0 ? 'Спокойная гамма.' : accents.length === 1 ? `Цветовой акцент — ${colorWord[accents[0]]}.` : 'Несколько цветовых акцентов.'}` })
   const rotated = items.map(item => ({ item, since: stats.get(item.id)?.sinceDays ?? null })).filter(entry => entry.since === null || entry.since >= 14)
   if (strategy === 'rotation' && rotated.length) {
     const first = rotated[0]
     reasons.push({ kind: 'Ротация', text: first.since === null ? `${first.item.name}: ещё ни разу не отмечал в выходах` : `${first.item.name} лежит ${first.since} дн.` })
   }
-  const fits = ctx.events.slice(0, 4).map(event => {
-    const t = eventTone(event.title)
-    const fit = t === 'formal' ? 'Собранно перед важным разговором' : t === 'evening' ? (combo.outer ? 'Верхний слой снимешь, образ останется цельным' : 'Уместно вечером') : t === 'sport' ? 'Форму возьми с собой' : 'Удобно весь день'
-    return { time: eventTime(event), title: event.title, fit }
-  })
-  return { vibe: `${paletteText(all)}${extras.length ? '' : ''}`, reasons, fits }
+  if (!items.some(item => item.category === 'shoes')) reasons.push({ kind: 'Пробел', text: 'Обувь нужно подобрать отдельно.' })
+  return { vibe, reasons, fits }
+}
+
+export function describeSavedLook(name: string, items: Garment[], ctx: DayContext, stats: Map<string, WearStat>): Suggestion {
+  const garmentIds = items.map(item => item.id)
+  return { key: comboKey(garmentIds), name, garmentIds, ...describe(items, 'saved', ctx, stats) }
 }
 
 const names: Record<Tone, [string, string]> = {
@@ -291,6 +315,9 @@ export function suggestLooks(garments: Garment[], ctx: DayContext, stats: Map<st
   const temp = effectiveTemp(ctx.weather)
   const rain = !!(ctx.weather?.rain || ctx.weather?.snow)
   const cold = temp !== null && temp <= 5
+  const shoes = by('shoes').filter(item => !cold || warmth(item) >= 1)
+  const accessories = by('accessories')
+  const bags = cold ? [] : by('bags')
   const combos: Combo[] = []
   for (const outer of [undefined, ...outers]) {
     for (const top of tops) for (const bottom of bottoms) combos.push({ outer, top, bottom })
@@ -303,19 +330,37 @@ export function suggestLooks(garments: Garment[], ctx: DayContext, stats: Map<st
     { id: 'alt', weights: { rotation: 1.5, accent: .3, warm: 0 }, name: names[tone][1] },
   ]
   const chosen: Suggestion[] = []
+  const takenNames = new Set<string>()
+  const excluded = new Set(skip)
+  const combinations = new Map<Combo, { items: Garment[]; ids: string[]; key: string }>()
   for (const strategy of strategies) {
     if (chosen.length >= count) break
     const ranked = combos.map(combo => ({ combo, score: scoreCombo(combo, target, temp, stats, strategy.weights, rain) })).sort((a, b) => b.score - a.score)
-    const pick = ranked.find(({ combo }) => {
-      const ids = itemsOf(combo).map(item => item.id)
-      if (skip.has(comboKey(ids))) return false
-      return chosen.every(previous => ids.filter(id => !previous.garmentIds.includes(id)).length >= 2)
-    })
+    let pick: { items: Garment[]; ids: string[]; key: string } | undefined
+    for (const { combo } of ranked) {
+      let candidate = combinations.get(combo)
+      if (!candidate) {
+        const main = itemsOf(combo)
+        const extras = [shoes, accessories, bags].map(pool => pickExtra(pool, main, temp, stats)).filter((item): item is Garment => !!item)
+        const items = [...main, ...extras]
+        const ids = items.map(item => item.id)
+        candidate = { items, ids, key: comboKey(ids) }
+        combinations.set(combo, candidate)
+      }
+      if (excluded.has(candidate.key)) continue
+      pick ??= candidate
+      const distinct = chosen.every(previous => candidate.ids.filter(id => !previous.garmentIds.includes(id)).length >= 2)
+      if (distinct) { pick = candidate; break }
+    }
     if (!pick) continue
-    const main = itemsOf(pick.combo)
-    const extras = [pickExtra(by('shoes').filter(item => temp === null || temp > 5 || warmth(item) >= 1), main, temp, stats), pickExtra(by('accessories'), main, temp, stats), cold ? undefined : pickExtra(by('bags'), main, temp, stats)].filter((item): item is Garment => !!item)
-    const ids = [...main, ...extras].map(item => item.id)
-    chosen.push({ key: comboKey(main.map(item => item.id)), name: strategy.name, garmentIds: ids, ...describe(pick.combo, extras, strategy.id, ctx, stats, tone) })
+    excluded.add(pick.key)
+    const explanation = describe(pick.items, strategy.id, ctx, stats)
+    const matchesName = strategy.id === 'rotation' ? explanation.reasons.some(reason => reason.kind === 'Ротация')
+      : strategy.id === 'bold' ? pick.items.some(item => !NEUTRAL.has(item.color))
+      : strategy.id === 'warm' ? pick.items.some(item => item.category === 'outerwear' && warmth(item) >= outerNeed(temp) - .3)
+      : true
+    const name = uniqueLookName(matchesName ? strategy.name : names[tone][1], takenNames)
+    chosen.push({ key: pick.key, name, garmentIds: pick.ids, ...explanation })
   }
   return chosen
 }

@@ -10,7 +10,7 @@ const result: ResearchResult = {
   claims: [{ text: 'Короткие демо по пятницам.', sourceIds: ['doc:1'], support: 'document',
     quotes: [{ sourceId: 'doc:1', quote: 'По пятницам участники показывали работающую версию.' }] }],
   knowledgeSuggestions: [{ sourceId: 'web:2', note: 'Описание журнала решений' }], sources: [
-    { id: 'doc:1', title: 'Ретроспектива осеннего семестра', kind: 'knowledge', location: 'Команда / Итоги', read: true, snippet: 'На пятничных демо мы успевали обсудить результат до следующего спринта.', url: 'javascript:void(0)' },
+    { id: 'doc:1', title: 'Ретроспектива осеннего семестра', kind: 'knowledge', location: 'upload:' + JSON.stringify(['all', 'Архив · "Демо".md']) + ' · Команда / Итоги', read: true, snippet: 'На пятничных демо мы успевали обсудить результат до следующего спринта.', url: 'javascript:void(0)' },
     { id: 'web:2', title: 'Как команда ведёт журнал решений', kind: 'web', read: true, snippet: 'У каждого решения есть контекст, автор и дата.', url: 'https://example.org/decisions', publishedAt: '2026-12-01' },
     { id: 'doc:3', title: 'Заметки участников после демо', kind: 'knowledge', location: 'Команда / Встречи', read: true, snippet: 'Список вопросов после встречи.' },
     { id: 'web:4', title: 'Архив демонстраций', kind: 'web', read: false, snippet: 'Записи командных встреч.' },
@@ -121,14 +121,17 @@ test('Вопрос, ссылки, журнал, уточнение и истор
   await expect(composer(page)).toHaveValue(question + '\n')
   await composer(page).press('Enter')
   await expect(page.getByText('Короткие демо по пятницам.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Ретроспектива осеннего семестра/ })).toContainText('Мои документы · Команда / Итоги')
   expect(calls.find(c => c.path === '')?.body).toEqual({ question, profileId: 'demo', domain: 'all', depth: 'standard',
     output: 'brief', sources: ['knowledge', 'web'], allowPrivateToModel: false, windowDays: 7, remember: true, saveToKnowledge: 'auto' })
   await shot(page, 'research-answer')
   await page.getByRole('button', { name: /^Источник 1 ·/ }).click()
   await expect(page.getByRole('tooltip')).toHaveText('По пятницам участники показывали работающую версию.')
+  await expect(page.locator('.rs-preview small')).toHaveText('Мои документы · Команда / Итоги')
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Ещё источников: 1' }).click()
   const drawer = page.getByRole('dialog', { name: 'Источники' })
+  await expect(drawer.locator('.rs-source-detail').first().locator('.rs-source-meta > span')).toHaveText('Мои документы · Команда / Итоги')
   await expect(drawer.locator('a[href^="javascript:"]')).toHaveCount(0)
   await expect(drawer.getByRole('link', { name: 'Открыть example.org' })).toHaveAttribute('rel', 'noopener noreferrer')
   await drawer.getByRole('button', { name: 'Открыть фрагмент' }).first().click()

@@ -14,7 +14,15 @@ function safeUrl(raw?: string) {
   } catch { /* Local sources have no external link. */ }
 }
 const kind = (s: ResearchSource) => s.kind === 'paper' ? 'papers' : s.kind
-const origin = (s: ResearchSource) => safeUrl(s.url)?.hostname || [sourceNames[kind(s)], s.location].filter(Boolean).join(' · ')
+// Saved results can contain the storage key before the document's heading path.
+const uploadKey = /^(?:upload:\["(?:[^"\\]|\\.)*","(?:[^"\\]|\\.)*"\]|upload\/.*?)(?: · |$)/
+
+function origin(source: ResearchSource) {
+  const host = safeUrl(source.url)?.hostname
+  if (host) return host
+  const location = source.kind === 'knowledge' ? source.location?.replace(uploadKey, '') : source.location
+  return [sourceNames[kind(source)], location].filter(Boolean).join(' · ')
+}
 
 export function Citation({ source, number, quote, open }: { source: ResearchSource; number: number; quote?: string; open: () => void }) {
   const [position, setPosition] = useState<{ left: number; top: number }>()

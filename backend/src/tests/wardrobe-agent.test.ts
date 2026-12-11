@@ -46,6 +46,45 @@ void test('wardrobe agent retrieves real clothes, prepares an outfit and feeds t
   assert.deepEqual(reply.trace.map(step => step.status), ['ok', 'ok', 'ok'])
 })
 
+void test('a conversational outfit recommendation gets a card even if the model initially skips the tool', async () => {
+  const request = { ...fixture(), message: 'Что надеть завтра на встречу?' }
+  const draft = 'Для встречи подойдут льняная рубашка, прямые джинсы и белые кеды.'
+  let round = 0
+  const planner: ResearchPlanner = {
+    async next(messages, tools) {
+      if (round++ === 0) return { content: draft, calls: [] }
+      if (round === 2) {
+        assert.deepEqual(tools.map(tool => tool.name), ['wardrobe_prepare_outfit'])
+        assert.ok(messages.some(message => message.role === 'assistant' && message.content === draft))
+        return { content: '', calls: [outfit] }
+      }
+      return { content: '', calls: [finish] }
+    },
+  }
+  const reply = await new WardrobeAgentService(planner).chat(request)
+  assert.equal(round, 3)
+  assert.equal(reply.status, 'completed')
+  assert.deepEqual(reply.actions.map(action => action.kind === 'outfit' && action.garmentIds), [['shirt', 'jeans', 'shoes']])
+})
+
+void test('a missing outfit card preserves the original recommendation after one attempt and leaves clarification alone', async () => {
+  const request = { ...fixture(), message: 'Что надеть завтра на встречу?' }
+  const draft = 'Для встречи подойдут льняная рубашка и прямые джинсы.'
+  for (const [content, expectedCalls] of [[draft, 2], ['Какой дресс-код у встречи?', 1]] as const) {
+    let attempts = 0
+    const planner: ResearchPlanner = {
+      async next() {
+        attempts++
+        return { content, calls: [] }
+      },
+    }
+    const reply = await new WardrobeAgentService(planner).chat(request)
+    assert.equal(attempts, expectedCalls)
+    assert.equal(reply.text, content)
+    assert.deepEqual(reply.actions, [])
+  }
+})
+
 void test('unknown tools, fake garment IDs and invalid money are rejected; the model can recover', async () => {
   const planner = scripted([[
     { name: 'shell', arguments: { command: 'rm -rf /' } },
