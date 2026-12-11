@@ -1,5 +1,7 @@
 # Временный стенд Graphite
 
+**[Открыть демонстрационный профиль «Маяк»](https://graphite.177-203-49-188.sslip.io/?section=assistant)**. Введите логин `reviewer` и пароль, переданный командой.
+
 На сервере в `/opt/graphite-defense` нужны основной `compose.yaml`, `compose.defense.yaml` и каталог `docker/`. Перед запуском загрузите предварительно собранные образы Linux/amd64 `graphite-defense-backend:20261211` и `graphite-defense-frontend:20261211` через `docker load`. DNS-имя стенда должно указывать на сервер, а TCP-порты 80 и 443 должны быть доступны для выпуска сертификата и HTTPS.
 
 Образы можно собрать на машине с Docker Buildx из корня репозитория.
@@ -21,13 +23,13 @@ GRAPHITE_DEMO_PASSWORD_HASH='PASTE_BCRYPT_HASH'
 APP_ENV_FILE=./.env.backend
 ```
 
-Файл `.env.backend` предназначен для настроек backend. В нём могут быть отдельные демонстрационные ключи провайдеров. `GRAPHITE_DEMO_IMAGE_TAG` задаёт тег обоих предварительно загруженных образов, по умолчанию `20261211`.
+Файл `.env.backend` предназначен для настроек backend. Для стенда задайте `LLM_PROVIDER=polza`, `HEALTH_AI_PROVIDER=polza` и модель `openai/gpt-4o-mini`. Ключ и настройки финансовых моделей заполните по [конфигурации Polza](llm.md). На VPS поиск по внутренним источникам использует BM25 (`RESEARCH_EMBEDDER=none`), а внешний поиск использует SearXNG. `GRAPHITE_DEMO_IMAGE_TAG` задаёт тег обоих предварительно загруженных образов, по умолчанию `20261211`.
 
 ```sh
 docker compose --env-file .env.defense -p graphite-defense -f compose.yaml -f compose.defense.yaml config --quiet
 docker compose --env-file .env.defense -p graphite-defense -f compose.yaml -f compose.defense.yaml up -d --wait postgres
 docker compose --env-file .env.defense -p graphite-defense -f compose.yaml -f compose.defense.yaml run --rm --no-deps backend node dist/backend/src/demo/defense.js --seed-default
-docker compose --env-file .env.defense -p graphite-defense -f compose.yaml -f compose.defense.yaml up -d --no-build
+docker compose --env-file .env.defense -p graphite-defense -f compose.yaml -f compose.defense.yaml up -d --no-build --wait
 ```
 
 Запускайте заполнение на выделенном проекте с чистыми томами до открытия сайта. Команда печатает ссылку на «Сегодня» в общем профиле `default`. Данные проекта «Маяк» связывают расписание, расходы, дневник спорта и питания, образ из трёх синтетических изображений и отчёт по памятке. События и образ назначены на день подготовки и следующие два дня. Заполнение не обращается к внешним сервисам.

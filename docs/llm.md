@@ -2,7 +2,7 @@
 
 ## Polza AI на демостенде
 
-В закрытом файле окружения Compose или в `backend/.env` при запуске Node задайте:
+Эти настройки задаются в закрытом файле окружения Compose или в `backend/.env` при запуске Node.
 
 ```dotenv
 LLM_PROVIDER=polza
@@ -14,7 +14,7 @@ PLANNING_LLM=
 
 Укажите значение `POLZA_API_KEY` из личного кабинета и перезапустите backend. Общий ассистент, исследователь, тренды, стилист и модель календаря используют `POLZA_MODEL`. Распознавание фото гардероба наследует этот ID, пока поле `WARDROBE_POLZA_VISION_MODEL` пустое. Для другой модели проверьте в каталоге поддержку инструментов для чатов, структурированного JSON для разбора свободного текста и изображений для распознавания фото. [Каталог Polza AI](https://polza.ai/models)
 
-Спорт и питание подключаются отдельно через `HEALTH_AI_PROVIDER=polza`. Для финансового текста и чеков укажите `https://polza.ai/api/v1` в `FINANCE_TEXT_URL` и `FINANCE_VISION_URL`, идентификаторы моделей в `FINANCE_TEXT_MODEL` и `FINANCE_VISION_MODEL` и ключ Polza в обеих переменных `FINANCE_*_API_KEY`. BiRefNet обрабатывает фон через отдельный endpoint Runpod.
+Для спорта и питания задайте `HEALTH_AI_PROVIDER=polza`. При пустом `HEALTH_POLZA_MODEL` тренер наследует `POLZA_MODEL`. Для финансового текста и чеков укажите `https://polza.ai/api/v1` в `FINANCE_TEXT_URL` и `FINANCE_VISION_URL`, идентификаторы моделей в `FINANCE_TEXT_MODEL` и `FINANCE_VISION_MODEL` и ключ Polza в обеих переменных `FINANCE_*_API_KEY`. BiRefNet обрабатывает фон через отдельный endpoint Runpod.
 
 Backend отправляет запросы чата на `https://polza.ai/api/v1/chat/completions` с серверным ключом. Отчёт показывает количество токенов, а поле `costUsd` остаётся пустым для Polza. Фактическую сумму в рублях смотрите в личном кабинете провайдера. Для веб-поиска в режиме Polza используется SearXNG, а без него — Google News RSS. [Документация Chat Completions](https://github.com/polza-ai/docs/blob/main/gaidy/chat-completions.mdx)
 
