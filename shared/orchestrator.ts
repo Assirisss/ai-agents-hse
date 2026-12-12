@@ -11,7 +11,7 @@
 
 import type { FinanceEvidence } from './finance.js'
 import type { CalendarBlock } from './planning.js'
-import type { WardrobeProduct } from './wardrobe-agent.js'
+import type { WardrobeAgentReply, WardrobeProduct } from './wardrobe-agent.js'
 
 export type OrchestratorDomain = 'planning' | 'finance' | 'health' | 'wardrobe' | 'research'
 
@@ -146,6 +146,8 @@ export type OrchestratorReply = {
   answer: string
   modelSafeAnswer: string
   financeEvidence?: FinanceEvidence[]
+  /** The same structured stylist reply shown in the wardrobe chat. */
+  stylistReply?: WardrobeAgentReply
   stylistRequest?: string
   /** Product cards (photo, price, shop) the stylist found online for this turn; added to the wishlist only in the wardrobe. */
   stylistProducts?: WardrobeProduct[]

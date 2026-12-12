@@ -5,6 +5,7 @@ import test from 'node:test'
 import sharp from 'sharp'
 import { createApp } from '../app.js'
 import { selectAgentPlanner } from '../llm/planners.js'
+import { healthAiConfiguration } from '../health/config.js'
 import { selectOrchestratorPlanner } from '../orchestrator/provider.js'
 import { DraftExtractor } from '../planning/extract.js'
 import { modelFromEnvironment } from '../planning/model.js'
@@ -36,6 +37,25 @@ function inspectRequest(url: Parameters<typeof fetch>[0], init?: RequestInit, mo
   return body
 }
 
+test('Polza defaults to Gemini for shared text and Mistral for image-capable flows', async () => {
+  const defaults = { POLZA_API_KEY: env.POLZA_API_KEY, HEALTH_AI_PROVIDER: 'polza' }
+  const text = 'google/gemini-3.5-flash-lite', visionModel = 'mistralai/mistral-small-3.2-24b-instruct'
+  const planner = selectAgentPlanner(defaults, 'trends', undefined, async (url, init) => {
+    inspectRequest(url, init, text)
+    return Response.json({ model: text, choices: [{ message: { content: 'Готово' } }] })
+  })!
+  assert.equal((await planner.next(messages, [], signal)).model, text)
+  assert.equal(modelFromEnvironment(defaults)?.model, text)
+  assert.equal(healthAiConfiguration(defaults).assistant.model, visionModel)
+  const vision = wardrobeVisionFromEnvironment(defaults, async (url, init) => {
+    inspectRequest(url, init, visionModel)
+    const content = JSON.stringify({ status: 'not_clothing', draft: null, description: 'Одежды на фото нет.', uncertainties: [] })
+    return Response.json({ model: visionModel, choices: [{ message: { content } }] })
+  })
+  const image = await sharp({ create: { width: 40, height: 40, background: '#fff', channels: 3 } }).png().toBuffer()
+  assert.equal((await vision.inspect({ id: randomUUID(), image: 'data:image/png;base64,' + image.toString('base64') }, signal)).model, visionModel)
+})
+
 test('Polza is used by the shared trend, research, wardrobe and Graphite planners', async t => {
   const fetcher: typeof fetch = async (url, init) => {
     const body = inspectRequest(url, init)
@@ -64,6 +84,42 @@ test('Polza is used by the shared trend, research, wardrobe and Graphite planner
   assert.equal(reply.trace.coordinatorModel, env.POLZA_MODEL)
   assert.equal(reply.trace.coordinator.costUsd, null)
   assert.equal(reply.answer, 'Готово')
+})
+
+test('Graphite uses plain Polza replies for greetings, capabilities and discussion of the previous result', async t => {
+  const replies = ['Привет! Чем могу помочь?', 'Могу искать в интернете и разбирать источники.', 'Мы выбрали оливковую куртку как зелёный акцент.']
+  let sent = 0
+  const planner = selectOrchestratorPlanner(env, undefined, async (url, init) => {
+    const body = inspectRequest(url, init)
+    assert.equal(body.tools, undefined)
+    assert.equal(body.tool_choice, undefined)
+    if (sent === 1) assert.match(body.messages[0].content, /искать информацию в интернете/)
+    if (sent === 2) assert.equal(body.messages[1].content, 'В комплекте оливковая куртка.')
+    else assert.equal(body.messages.length, 2)
+    return Response.json({ model: env.POLZA_MODEL, usage, choices: [{ message: { content: replies[sent++] } }] })
+  })!
+  const app = createApp(undefined, { orchestratorPlanner: planner })
+  t.after(() => app.close())
+  const history = [{ role: 'assistant' as const, content: 'В комплекте оливковая куртка.' }]
+  const prompts = ['Привет!', 'Привет, что ты умеешь?', 'А подробнее?']
+  for (const [index, message] of prompts.entries()) {
+    const response = await app.inject({ method: 'POST', url: '/api/orchestrator/ask/stream',
+      payload: { message, history, mode: 'auto', section: 'wardrobe' } })
+    assert.equal(response.statusCode, 200, response.body)
+    const events = response.body.trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(events.length, 1)
+    const [{ reply, type }] = events
+    assert.equal(type, 'result')
+    assert.equal(reply.trace.coordinatorModel, env.POLZA_MODEL)
+    assert.equal(reply.route, 'agent')
+    assert.equal(reply.answer, replies[index])
+    assert.deepEqual(reply.steps, [])
+    assert.deepEqual(reply.drafts, [])
+  }
+  const rules = await app.orchestrator.ask('default', { message: 'Что ты умеешь?', mode: 'rules' })
+  assert.match(rules.answer, /в интернете/)
+  assert.equal(rules.trace.usage.modelCalls, 0)
+  assert.equal(sent, 3)
 })
 
 test('explicit provider selection keeps keys separate and Polza never repeats a failed submission', async t => {

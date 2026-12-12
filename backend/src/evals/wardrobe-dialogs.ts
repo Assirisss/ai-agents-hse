@@ -140,13 +140,13 @@ async function runScenario(scenario: typeof scenarios[number], attempt: number) 
   const lines: string[] = []
   for (const turn of scenario.turns) {
     if (cost > 0.27) throw new Error('Достигнут бюджет оценки')
-    const attachments = replies.flatMap(reply => reply.actions.flatMap(a => a.kind === 'product' ? [{ id: a.imageId, name: a.draft.name, processing: 'original' as const }] : []))
+    const attachments = replies.flatMap(reply => reply.actions.flatMap(a => a.kind === 'product' && a.imageId ? [{ id: a.imageId, name: a.draft.name, processing: 'original' as const }] : []))
     const reply = await service.chat({ ...base, allowTrends: shop, attachments, message: turn.say, history: conversationHistory(messages) }, undefined, undefined, async () => ({ ok: false, error: 'Недоступно в проверке' }))
     const problems = [turn.check(reply, replies), ...generic(reply)].filter(Boolean) as string[]
     if (reply.metrics?.costUsd == null) unknownCosts++
     else cost += reply.metrics.costUsd
     for (const card of reply.actions) if (card.kind === 'product') {
-      const image = store.productImage(card.imageId)
+      const image = card.imageId ? store.productImage(card.imageId) : undefined
       const metadata = image && await sharp(Buffer.from(image.bytes)).metadata()
       if (!metadata?.width || !metadata.height) problems.push('фото не декодируется')
       lines.push(`      товар «${card.draft.name}» · ${card.shop} · ${metadata?.width}×${metadata?.height} · ${card.draft.url} · ${card.source.url}`)

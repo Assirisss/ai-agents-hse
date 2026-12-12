@@ -169,15 +169,15 @@ export class WardrobeStore {
           original=excluded.original, original_type=excluded.original_type, version=excluded.version`)
         .run(itemId, photo.processing, photo.display, photo.displayType, photo.original, photo.originalType, Date.now().toString(36) + Math.random().toString(36).slice(2, 6))
   }
-  saveProduct(card: WardrobeProduct, image: ProductImage) {
+  saveProduct(card: WardrobeProduct, image?: ProductImage) {
     this.transaction(() => {
-      this.db.prepare('INSERT INTO stylist_products(id,data,bytes,type) VALUES(?,?,?,?)').run(card.imageId, JSON.stringify(card), image.bytes, image.type)
+      this.db.prepare('INSERT INTO stylist_products(id,data,bytes,type) VALUES(?,?,?,?)').run(card.imageId ?? card.id, JSON.stringify(card), image?.bytes ?? Buffer.alloc(0), image?.type ?? '')
       this.db.exec('DELETE FROM stylist_products WHERE rowid IN (SELECT rowid FROM stylist_products ORDER BY rowid DESC LIMIT -1 OFFSET 96)')
     })
   }
   product(id: string) { return this.one<WardrobeProduct>('SELECT data FROM stylist_products WHERE id=?', id) }
   productImage(id: string) {
-    return this.db.prepare('SELECT bytes,type FROM stylist_products WHERE id=?').get(id) as { bytes: Uint8Array; type: WardrobePhotoType } | undefined
+    return this.db.prepare('SELECT bytes,type FROM stylist_products WHERE id=? AND length(bytes)>0').get(id) as { bytes: Uint8Array; type: WardrobePhotoType } | undefined
   }
   garments() {
     return this.all<StoredGarment>('SELECT data FROM garments ORDER BY created_at DESC, id').map(garment => ({ ...garment, photo: this.photoOf(garment.id) }))
