@@ -32,7 +32,13 @@ export default function Ledger({ data, stats, from, to, setFrom, setTo, busy, ru
 
   return <>
     <section className="finance-account-grid" aria-label="Остатки на счетах">
-      {data.accounts.map((item) => <article className={`finance-account${item.archived ? ' finance-archived' : ''}`} key={item.id}><span>{item.name}{item.archived ? ' · архив' : ''}</span><strong>{money(item.balance)}</strong><small>Начальный остаток {money(item.initialBalance)}</small></article>)}
+      {data.accounts.map((item) => <article className={`finance-account${item.archived ? ' finance-archived' : ''}`} key={item.id}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+          <path d="M19 8V5H5a2 2 0 0 0 0 4h16v11H5a2 2 0 0 1-2-2V7" />
+          <path d="M21 13h-4a1.5 1.5 0 0 0 0 3h4" />
+        </svg>
+        <span>{item.name}{item.archived ? ' · архив' : ''}</span><strong>{money(item.balance)}</strong><small>Начальный остаток {money(item.initialBalance)}</small>
+      </article>)}
       {!data.accounts.length ? <div className="finance-empty"><h2>Начните со счёта</h2><p>Добавьте карту, наличные или другой рублёвый счёт и укажите начальный остаток.</p><button className="finance-button finance-primary" onClick={onSettings}>Добавить счёт</button></div> : null}
     </section>
     <div className="finance-section-heading"><h2>Движение денег</h2><button className="finance-button finance-primary" onClick={() => setNewEntry((value) => !value)} disabled={busy || !data.accounts.some((item) => !item.archived)}>{newEntry ? 'Скрыть форму' : '+ Операция'}</button></div>
