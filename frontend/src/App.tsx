@@ -1,7 +1,6 @@
 import { Activity, lazy, Suspense, useEffect, useState } from 'react'
 import type { SectionId } from './components/Sidebar'
 import AssistantWorkspace from './modules/orchestrator/AssistantWorkspace'
-import type { StylistPrompt } from './modules/wardrobe/StylistDrawer'
 import { initialSection, rememberSection, type SectionDestination } from './sectionRoute'
 import { switchWorkspaceProfile, workspaceProfile } from './lib/profile'
 import './App.css'
@@ -30,7 +29,7 @@ function readRoute() {
   const section = initialSection(sectionIds, landingSection(), { trends: 'research' })
   const draftId = ['planning', 'finance', 'health'].includes(section) ? new URLSearchParams(location.search).get('draftId') ?? undefined : undefined
   return { section, draftId, draftVisit: draftId ? performance.now() : undefined,
-    financeEvidence: undefined as SectionDestination['financeEvidence'], stylist: undefined as StylistPrompt | undefined }
+    financeEvidence: undefined as SectionDestination['financeEvidence'], wardrobe: undefined as (NonNullable<SectionDestination['wardrobe']> & { visit: number }) | undefined }
 }
 
 function DemoWardrobe() {
@@ -56,7 +55,7 @@ export default function App() {
     const section = id === 'trends' ? 'research' : id
     rememberSection(section, landingSection(), [...sectionIds, 'trends'], destination?.draftId, !!destination)
     setRoute({ section, draftId: destination?.draftId, draftVisit: destination?.draftId ? performance.now() : undefined,
-      financeEvidence: destination?.financeEvidence, stylist: destination?.stylistText ? { text: destination.stylistText, nonce: Date.now(), products: destination.stylistProducts } : undefined })
+      financeEvidence: destination?.financeEvidence, wardrobe: destination?.wardrobe ? { ...destination.wardrobe, visit: performance.now() } : undefined })
     document.getElementById('main-content')?.scrollTo(0, 0)
     window.scrollTo(0, 0)
   }
@@ -74,7 +73,7 @@ export default function App() {
             <Suspense fallback={<p className="workspace-loading" role="status">Открываем раздел…</p>}>
               {id === 'planning' ? <PlanningPage draftId={active === id ? route.draftId : undefined} onOpenSection={openFromAssistant} /> :
                 id === 'finance' ? <FinancePage draftId={active === id ? route.draftId : undefined} incomingEvidence={active === id ? route.financeEvidence : undefined} /> :
-                id === 'wardrobe' ? workspaceProfile() === 'demo' ? <DemoWardrobe /> : <WardrobePage stylistRequest={active === id ? route.stylist : undefined} /> :
+                id === 'wardrobe' ? workspaceProfile() === 'demo' ? <DemoWardrobe /> : <WardrobePage destination={active === id ? route.wardrobe : undefined} /> :
                 id === 'health' ? <HealthPage draftId={active === id ? route.draftId : undefined}
                   draftVisit={active === id ? route.draftVisit : undefined} /> : <Page />}
             </Suspense>

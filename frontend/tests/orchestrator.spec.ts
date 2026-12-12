@@ -12,15 +12,16 @@ import { PlanningStore } from '../../backend/src/planning/store.js'
 import type { OrchestratorAskRequest, OrchestratorReply } from '../../shared/orchestrator'
 import type { CoachDraft } from '../../shared/health-agent'
 import type { HealthCapabilities, HealthState } from '../../shared/health'
+import type { WardrobeAgentReply, WardrobeChatRequest, WardrobeProduct } from '../../shared/wardrobe-agent'
 
 const assistantName = 'Агент Graphite'
 const noUsage = { modelCalls: 0, promptTokens: null, completionTokens: null, costUsd: null }
-function streamedReply(message: string, answer: string, drafts: OrchestratorReply['drafts'] = [], model?: { provider: string; id: string }) {
+function streamedReply(message: string, answer: string, drafts: OrchestratorReply['drafts'] = [], model?: { provider: string; id: string }, stylistReply?: WardrobeAgentReply) {
   const route = model ? 'agent' : 'rules'
   const usage = model ? { ...noUsage, modelCalls: 1 } : noUsage
   const reply: OrchestratorReply = {
     id: 'fixture', message, answer, modelSafeAnswer: answer, route, steps: [], drafts, insights: [],
-    model: model?.id ?? null, notes: [], createdAt: '2026-12-09T08:00:00Z',
+    model: model?.id ?? null, notes: [], createdAt: '2026-12-09T08:00:00Z', stylistReply,
     trace: { runId: 'fixture', route, coordinatorModel: model?.id ?? null, coordinatorProvider: model?.provider, usage, coordinator: usage,
       steps: [], durationMs: 0, fallbackReason: null },
   }
@@ -198,12 +199,114 @@ test('wardrobe tools show the configured providers for chat and photo recognitio
     return route.fulfill({ status: 404, json: {} })
   })
   await page.goto('/?section=wardrobe')
-  await page.getByRole('button', { name: 'Подбор и фото' }).click()
-  const drawer = page.getByRole('complementary', { name: 'Подбор вещей и фото' })
+  await page.getByRole('button', { name: assistantName }).click()
+  const drawer = page.getByRole('dialog', { name: assistantName })
   await expect(drawer).toContainText('Polza AI')
-  await drawer.getByRole('button', { name: 'Закрыть подбор' }).click()
+  await expect(drawer.getByRole('button', { name: 'Прикрепить фото' })).toBeVisible()
+  await drawer.getByRole('button', { name: 'Закрыть разговор' }).click()
   await page.locator('.w-head').getByRole('button', { name: 'Добавить вещи', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Добавить вещи' })).toContainText('распознавание включено (Polza AI)')
+})
+
+test('floating wardrobe chat uses one turn for search, links, wishlist and cross-section follow-up', async ({ page }) => {
+  const requests: OrchestratorAskRequest[] = []
+  const saved: unknown[] = []
+  const url = 'https://shop.example.com/shirt'
+  const product: WardrobeProduct = {
+    id: 'product-one', kind: 'product', shop: 'Магазин', reason: 'Лён подходит на лето.',
+    draft: { name: 'Льняная рубашка', category: 'tops', priceMinor: 490_000, currency: 'RUB', priority: 'normal', url, notes: '' },
+    source: { id: 'source-one', title: 'Страница товара', url, sourceName: 'Магазин', publishedAt: null, checkedAt: '2026-12-09T08:00:00Z' },
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/orchestrator/ask/stream') {
+      const payload = request.postDataJSON() as OrchestratorAskRequest
+      requests.push(payload)
+      if (requests.length === 1) return route.fulfill(streamedReply(payload.message, 'Подобрал вариант.', [], undefined,
+        { text: 'Подобрал вариант.', status: 'completed', provider: null, actions: [product], sources: [product.source], trace: [], warnings: [] }))
+      return route.fulfill(streamedReply(payload.message, 'Продолжаю поиск.'))
+    }
+    if (path === '/api/wardrobe/data/actions') { saved.push(request.postDataJSON()); return route.fulfill({ json: { message: 'Добавлено в «Хочу купить»' } }) }
+    if (path.startsWith('/api/wardrobe/data/')) return route.fulfill({ json: [] })
+    return route.fulfill({ status: 404, json: {} })
+  })
+  await page.goto('/?section=wardrobe')
+  const launcher = page.getByRole('button', { name: assistantName })
+  const launchBounds = (await launcher.boundingBox())!
+  expect(1440 - launchBounds.x - launchBounds.width).toBeLessThan(32)
+  expect(900 - launchBounds.y - launchBounds.height).toBeLessThan(32)
+  await launcher.click()
+  const chat = page.getByRole('dialog', { name: assistantName })
+  const panel = (await chat.boundingBox())!
+  expect(panel.y + panel.height).toBeLessThan(launchBounds.y)
+  const input = chat.getByRole('textbox', { name: 'Сообщение Graphite' })
+  await input.fill('Найди летнюю рубашку')
+  await input.press('Enter')
+  await expect(chat.getByRole('link', { name: 'Открыть в магазине' })).toHaveAttribute('href', url)
+  await expect(chat.getByRole('link', { name: 'Страница товара' })).toHaveAttribute('href', url)
+  await chat.getByRole('button', { name: 'В список желаний' }).click()
+  await expect(chat.getByText('Добавлено в «Хочу купить»')).toBeVisible()
+  expect(saved).toHaveLength(1)
+  expect(requests).toHaveLength(1)
+  await expect(chat.getByText('Найди летнюю рубашку', { exact: true })).toHaveCount(1)
+  await page.getByRole('navigation', { name: 'Разделы Graphite' }).getByRole('button', { name: 'Исследование' }).click()
+  await expect(chat.getByText('Исследование', { exact: true })).toBeVisible()
+  await input.fill('Дай ещё варианты')
+  await input.press('Enter')
+  await expect(chat.getByText('Продолжаю поиск.')).toBeVisible()
+  expect(requests.map(request => request.section)).toEqual(['wardrobe', 'research'])
+  expect(requests[1].conversationId).toBe(requests[0].conversationId)
+  expect(requests[1].history?.at(-1)?.content).toContain(url)
+})
+
+test('photo attachments use browser wardrobe tools inside the same conversation', async ({ page }) => {
+  let photoRequest: WardrobeChatRequest | undefined
+  let toolOutcome: unknown
+  let followup: OrchestratorAskRequest | undefined
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path.startsWith('/api/wardrobe/data/')) return route.fulfill({ json: [] })
+    if (path === '/api/wardrobe/agent/capabilities') return route.fulfill({ json: { configured: true, provider: 'polza', tools: [] } })
+    if (path === '/api/wardrobe/agent/photos/inspect') return route.fulfill({ json: {
+      id: request.postDataJSON().id, status: 'recognized', draft: null, description: 'Рубашка из льна.', uncertainties: [], provider: 'polza',
+    } })
+    if (path === '/api/wardrobe/agent/chat/stream') {
+      photoRequest = request.postDataJSON() as WardrobeChatRequest
+      return route.fulfill({ contentType: 'application/x-ndjson', body: [
+        { type: 'tool_request', token: 'fixture-photo', call: { id: 'photo-one', name: 'wardrobe_inspect_image', arguments: { imageId: photoRequest.currentImageIds?.[0] } } },
+        { type: 'result', reply: { text: 'На фото льняная рубашка.', status: 'completed', provider: 'polza', actions: [], sources: [], trace: [], warnings: [] } },
+      ].map(event => JSON.stringify(event)).join('\n') + '\n' })
+    }
+    if (path === '/api/wardrobe/agent/tool-results/fixture-photo') {
+      toolOutcome = request.postDataJSON()
+      return route.fulfill({ json: { saved: true } })
+    }
+    if (path === '/api/orchestrator/ask/stream') {
+      followup = request.postDataJSON() as OrchestratorAskRequest
+      return route.fulfill(streamedReply(followup.message, 'Проверил календарь.'))
+    }
+    return route.fulfill({ status: 404, json: {} })
+  })
+  await page.goto('/?section=wardrobe')
+  await page.getByRole('button', { name: assistantName }).click()
+  const chat = page.getByRole('dialog', { name: assistantName })
+  const png = await page.evaluate(() => document.createElement('canvas').toDataURL())
+  await chat.locator('input[type="file"]').setInputFiles({ name: 'shirt.png', mimeType: 'image/png', buffer: Buffer.from(png.split(',')[1], 'base64') })
+  await expect(chat.getByRole('img', { name: 'shirt.png' })).toBeVisible()
+  await chat.getByRole('button', { name: 'Отправить вопрос' }).click()
+  await expect(chat.getByText('На фото льняная рубашка.')).toBeVisible()
+  await expect(chat.getByRole('img', { name: 'shirt.png' })).toHaveCount(1)
+  expect(photoRequest?.attachments?.[0]?.id).toBe(photoRequest?.currentImageIds?.[0])
+  expect(toolOutcome).toMatchObject({ callId: 'photo-one', result: { ok: true, inspection: { status: 'recognized' } } })
+  await page.getByRole('navigation', { name: 'Разделы Graphite' }).getByRole('button', { name: 'Дела и календарь' }).click()
+  const input = chat.getByRole('textbox', { name: 'Сообщение Graphite' })
+  await input.fill('Что у меня завтра по календарю?')
+  await input.press('Enter')
+  await expect(chat.getByText('Проверил календарь.')).toBeVisible()
+  expect(followup?.history?.at(-1)).toEqual({ role: 'assistant', content: 'На фото льняная рубашка.' })
 })
 
 for (const domain of ['planning', 'finance'] as const) {

@@ -162,6 +162,7 @@ export function createServerWardrobeRepository(base = '/api/wardrobe/data', name
 }
 
 export const serverWardrobeRepository = createServerWardrobeRepository()
+export const WARDROBE_CHANGED = 'graphite:wardrobe-changed'
 
 const MIGRATED = 'graphite-wardrobe:moved-to-server'
 

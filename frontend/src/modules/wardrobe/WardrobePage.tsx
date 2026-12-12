@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import AddDialog from './AddDialog'
 import ClosetView from './ClosetView'
 import { fetchSecondBrain, useWeekContext } from './data'
@@ -8,12 +8,11 @@ import LookEditor from './LookEditor'
 import LooksView from './LooksView'
 import { arrangeLook, wearStatsMap } from './looks'
 import { combinationKey } from './outfitDomain'
-import { moveBrowserWardrobeToServer, serverWardrobeRepository } from './serverRepository'
+import { moveBrowserWardrobeToServer, serverWardrobeRepository, WARDROBE_CHANGED } from './serverRepository'
 import { WardrobeContext } from './store'
 import type { AddRequest, EditorRequest, WardrobeStore } from './store'
-import StylistDrawer, { type StylistPrompt } from './StylistDrawer'
-import type { WardrobeProduct } from '../../../../shared/wardrobe-agent'
 import { useOpenAssistant } from '../orchestrator/assistantContext'
+import type { WardrobeDestination } from '../../sectionRoute'
 import TodayView from './TodayView'
 import type { Garment, Outfit, WardrobePlan, WardrobeRepository, WearEvent, WishlistItem } from './types'
 import { Icon, Toasts, plural, useToasts } from './ui'
@@ -24,7 +23,9 @@ type View = 'today' | 'closet' | 'looks'
 type Segment = 'items' | 'wish' | 'stats'
 const TABS: [View, string][] = [['today', 'Сегодня'], ['closet', 'Вещи'], ['looks', 'Образы']]
 
-export default function WardrobePage({ repository = serverWardrobeRepository, stylistRequest }: { repository?: WardrobeRepository; stylistRequest?: StylistPrompt } = {}) {
+export default function WardrobePage({ repository = serverWardrobeRepository, destination }: {
+  repository?: WardrobeRepository; destination?: WardrobeDestination & { visit: number }
+} = {}) {
   const openAssistant = useOpenAssistant()
   const today = useLocalDate()
   const week = useWeekContext(today)
@@ -50,8 +51,6 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
   const [itemId, setItemId] = useState<string | null>(null)
   const [editor, setEditor] = useState<EditorRequest | null>(null)
   const [add, setAdd] = useState<AddRequest | null>(null)
-  const [stylistOpen, setStylistOpen] = useState(false)
-  const [prompt, setPrompt] = useState<StylistPrompt | null>(null)
   const [newIds, setNewIds] = useState<Set<string>>(() => new Set())
   const [secondBrain, setSecondBrain] = useState({ configured: false, available: 0 })
 
@@ -84,51 +83,43 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
     const onOnline = () => void recover(false)
     const onVisible = () => { if (document.visibilityState === 'visible') void recover(true) }
     window.addEventListener(API_ONLINE, onOnline)
+    window.addEventListener(WARDROBE_CHANGED, onOnline)
     document.addEventListener('visibilitychange', onVisible)
     const timer = loadError ? window.setInterval(() => void recover(true), 10_000) : undefined
-    return () => { window.removeEventListener(API_ONLINE, onOnline); document.removeEventListener('visibilitychange', onVisible); window.clearInterval(timer) }
+    return () => { window.removeEventListener(API_ONLINE, onOnline); window.removeEventListener(WARDROBE_CHANGED, onOnline); document.removeEventListener('visibilitychange', onVisible); window.clearInterval(timer) }
   }, [reload, loadError])
 
   const known = useMemo(() => new Set(garments.map(item => item.id)), [garments])
   const importable = secondBrain.configured ? Math.max(0, secondBrain.available - garments.filter(item => item.source?.kind === 'secondbrain').length) : 0
   const stats = useMemo(() => wearStatsMap(garments, wears, today), [garments, wears, today])
 
-  const closeAll = useCallback(() => { setItemId(null); setStylistOpen(false) }, [])
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape' && !document.getElementById('or-chat')?.hasAttribute('open')) {
         if (editor) setEditor(null)
         else if (add) setAdd(null)
-        else closeAll()
+        else setItemId(null)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [editor, add, closeAll])
+  }, [editor, add])
 
-  const openStylist = useCallback((text?: string, products?: WardrobeProduct[]) => {
-    setItemId(null)
-    setStylistOpen(true)
-    if (text) setPrompt({ text, nonce: Date.now(), products })
-  }, [])
-  const consumed = useRef<number | null>(null)
-  useEffect(() => {
-    if (!stylistRequest || loading || loadError || consumed.current === stylistRequest.nonce) return
-    consumed.current = stylistRequest.nonce
-    openStylist(stylistRequest.text, stylistRequest.products)
-  }, [stylistRequest, loading, loadError, openStylist])
+  const [consumedVisit, setConsumedVisit] = useState<number>()
+  if (destination && !loading && !loadError && consumedVisit !== destination.visit) {
+    setConsumedVisit(destination.visit)
+    if ('itemId' in destination) setItemId(destination.itemId)
+    else setEditor(destination.editor)
+  }
 
   const store: WardrobeStore = {
     repository, today, garments, outfits, wears, wishlist, plans, stats, week, newIds,
     secondBrain: { configured: secondBrain.configured, available: importable },
     toast: push,
-    openItem: id => { setStylistOpen(false); setItemId(id) },
+    openItem: setItemId,
     openEditor: request => { setItemId(null); setEditor(request) },
     openAdd: request => setAdd(request ?? {}),
-    askAssistant: (opener, text) => {
-      if (openAssistant) openAssistant(opener, text)
-      else openStylist(text)
-    },
+    askAssistant: (opener, text) => openAssistant?.(opener, text),
     setView: (next, nextSegment) => { setViewState(next); if (nextSegment) setSegment(nextSegment) },
 
     async ensureOutfit(name, ids, notes = '', favorite) {
@@ -220,8 +211,6 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
           {TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={view === id ? 'is-on' : ''} onClick={() => setViewState(id)}>{label}</button>)}
         </nav>
         <div className="w-actions">
-          <button className="w-btn w-btn-ghost" disabled={loading || !!loadError} aria-expanded={stylistOpen}
-            onClick={() => openStylist()}><Icon name="image" />Подбор и фото</button>
           <button className="w-btn w-btn-ghost" disabled={loading || !!loadError} onClick={() => setAdd({})}><Icon name="plus" />Добавить вещи</button>
         </div>
       </header>
@@ -230,9 +219,8 @@ export default function WardrobePage({ repository = serverWardrobeRepository, st
         : loadError ? <div className="w-empty"><h2 className="w-display">Гардероб не открылся</h2><p>{loadError}</p><p className="w-kicker">Пробую снова каждые 10 секунд</p></div>
         : view === 'today' ? <TodayView key={today} /> : view === 'closet' ? <ClosetView segment={segment} onSegment={setSegment} /> : <LooksView />}
 
-      <div className={`w-scrim ${itemId || stylistOpen ? 'is-on' : ''}`} onClick={closeAll} />
+      <div className={`w-scrim ${itemId ? 'is-on' : ''}`} onClick={() => setItemId(null)} />
       <ItemSheet id={itemId} onClose={() => setItemId(null)} />
-      <StylistDrawer open={stylistOpen} prompt={prompt} onClose={() => setStylistOpen(false)} />
       {add ? <AddDialog purchase={add.purchase} onClose={() => setAdd(null)} /> : null}
       {editor ? <LookEditor request={editor} onClose={() => setEditor(null)} /> : null}
       <Toasts toasts={toasts} dismiss={dismiss} />

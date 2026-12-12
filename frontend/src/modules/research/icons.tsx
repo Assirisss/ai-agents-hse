@@ -18,6 +18,7 @@ const paths = {
   settings: <><path d="M3 7h7m4 0h7M3 17h11m4 0h3"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></>,
   trends: <path d="m3 17 6-6 4 3 7-9m-6 0h6v6"/>,
   answer: <path d="M4 4h16v12H9l-5 4zM8 8h8m-8 4h5"/>,
+  image: <><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 16 5-3 3 2 4-5 6 6"/></>,
   depth: <path d="M5 18v-3m6 3V9m6 9V4"/>,
   arrow: <path d="m7 17 10-10M7 7h10v10"/>,
   check: <path d="m4 12 5 5L20 6"/>, copy: <><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v13h1"/></>,

@@ -85,7 +85,7 @@ function validStoredAction(action: WardrobeAgentReply['actions'][number]) {
   if (!action || typeof action.id !== 'string') return false
   if (action.kind !== 'product') return ['outfit', 'purchase', 'garment', 'update', 'wear'].includes(action.kind)
   return typeof action.draft?.name === 'string' && typeof action.shop === 'string' &&
-    typeof action.imageId === 'string' && typeof action.source?.url === 'string' &&
+    (action.imageId === undefined || typeof action.imageId === 'string') && typeof action.source?.url === 'string' &&
     (!action.offer || (/^[A-Z]{3}$/.test(action.offer.currency) && Number.isFinite(action.offer.amount)))
 }
 
@@ -97,14 +97,4 @@ export function readChat(key: string): WardrobeChatMessage[] {
     if (data.version !== 1 || !Array.isArray(data.messages)) return []
     return data.messages.filter((message: WardrobeChatMessage) => typeof message.id === 'string' && ['user', 'assistant'].includes(message.role) && typeof message.text === 'string' && message.text.length <= 6000 && (!message.reply || (Array.isArray(message.reply.actions) && message.reply.actions.every(validStoredAction) && Array.isArray(message.reply.sources) && Array.isArray(message.reply.trace) && Array.isArray(message.reply.warnings)))).slice(-40)
   } catch { return [] }
-}
-
-export async function persistChat(key: string, messages: WardrobeChatMessage[]) {
-  const recent = messages.slice(-40)
-  let serialized = JSON.stringify({ version: 1, messages: recent })
-  while (serialized.length > 450000 && recent.length > 1) {
-    recent.shift()
-    serialized = JSON.stringify({ version: 1, messages: recent })
-  }
-  localStorage.setItem(key, serialized)
 }

@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { Icon as WorkspaceIcon } from '../modules/research/icons'
 import './Sidebar.css'
 
 export type SectionId = 'assistant' | 'planning' | 'finance' | 'health' | 'wardrobe' | 'trends' | 'research'
@@ -20,13 +19,9 @@ function Icon({ children }: { children: ReactNode }) {
 type Props = {
   active: SectionId
   onSelect: (section: SectionId) => void
-  onAsk: (opener: HTMLButtonElement) => void
-  chatOpen: boolean
-  pending: boolean
-  hasConversation: boolean
 }
 
-export default function Sidebar({ active, onSelect, onAsk, chatOpen, pending, hasConversation }: Props) {
+export default function Sidebar({ active, onSelect }: Props) {
   function item(id: SectionId, label: string, icon: ReactNode) {
     return (
       <button
@@ -51,15 +46,6 @@ export default function Sidebar({ active, onSelect, onAsk, chatOpen, pending, ha
         </svg>
         <span className="wordmark">Graphite</span>
       </div>
-      <button className="graphite-launch" type="button" aria-label="Агент Graphite"
-        aria-describedby="graphite-launch-status" aria-expanded={chatOpen} aria-controls="or-chat" aria-haspopup="dialog"
-        aria-keyshortcuts="Control+K Meta+K" onClick={event => onAsk(event.currentTarget)}>
-        <WorkspaceIcon name="answer" size={19} />
-        <span><strong>Агент Graphite</strong><small id="graphite-launch-status">
-          {pending ? 'Готовит ответ' : hasConversation ? 'Продолжить разговор' : 'Задать вопрос'}
-        </small></span>
-        <kbd aria-hidden="true">{/Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'}</kbd>
-      </button>
       <nav className="section-nav" aria-label="Разделы Graphite">
         {sections.map(({ id, label, icon }) => item(id, label, icon))}
       </nav>
