@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import sharp from 'sharp'
+import type { WardrobePhotoUpload } from '../../../shared/wardrobe-data.js'
 import { createApp } from '../app.js'
 import { SecondBrainWardrobe } from '../wardrobe/secondbrain.js'
 import { WardrobeStore } from '../wardrobe/store.js'
@@ -22,6 +23,34 @@ function setup(path = ':memory:') {
   const store = new WardrobeStore(path, () => new Date('2026-12-08T12:00:00Z'))
   return { app: createApp(undefined, { wardrobeStore: store }), store }
 }
+
+void test('stylist uploads reuse exact original bytes, upgrade an existing photo and keep its identity on retry', async t => {
+  const { app } = setup()
+  t.after(() => app.close())
+  const original = await photo()
+  const existing = { ...garment('existing', 'Ветровка', 'outerwear'), notes: 'Моя заметка' }
+  const cutout: WardrobePhotoUpload = { ...original, processing: 'background-removed', display: (await png('#00aaff00')).toString('base64') }
+  const put = await app.inject({ method: 'PUT', url: '/api/wardrobe/data/garments/existing', payload: { garment: existing, photo: original } })
+  assert.equal(put.statusCode, 200)
+  const add = (id: string, upload: WardrobePhotoUpload = original) => app.inject({
+    method: 'POST', url: '/api/wardrobe/data/actions', payload: { id, kind: 'garment', garment: garment('stylist-' + id, 'Распознанная куртка', 'outerwear'), photo: upload },
+  })
+  const results = await Promise.all([add('raw-again'), add('cutout', cutout), add('other-chat', cutout)])
+  for (const response of [...results, await add('other-chat', cutout)]) {
+    assert.equal(response.statusCode, 200, response.body)
+    assert.equal(response.json().recordId, 'existing')
+  }
+  assert.match((await add('raw-later')).json().message, /уже в гардеробе/)
+  const [stored, ...duplicates] = (await app.inject('/api/wardrobe/data/garments')).json()
+  assert.deepEqual(duplicates, [])
+  assert.equal(stored.name, existing.name)
+  assert.equal(stored.notes, existing.notes)
+  assert.equal(stored.createdAt, existing.createdAt)
+  assert.notEqual(stored.updatedAt, existing.updatedAt)
+  assert.equal(stored.photo.processing, 'background-removed')
+  assert.equal((await app.inject(stored.photo.originalUrl)).rawPayload.toString('base64'), original.original)
+  assert.equal((await app.inject(stored.photo.displayUrl)).rawPayload.toString('base64'), cutout.display)
+})
 
 void test('garments are stored with their photo and survive a restart of the database', async () => {
   const path = join(mkdtempSync(join(tmpdir(), 'wardrobe-')), 'wardrobe.sqlite')

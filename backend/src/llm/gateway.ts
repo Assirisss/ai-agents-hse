@@ -1,5 +1,6 @@
 export const POLZA_CHAT_URL = 'https://polza.ai/api/v1/chat/completions'
-export const POLZA_DEFAULT_MODEL = 'openai/gpt-4o-mini'
+export const POLZA_DEFAULT_MODEL = 'google/gemini-3.5-flash-lite'
+export const POLZA_DEFAULT_VISION_MODEL = 'mistralai/mistral-small-3.2-24b-instruct'
 
 const gateways = {
   polza: { url: POLZA_CHAT_URL, label: 'Polza AI', keyVariable: 'POLZA_API_KEY', defaultModel: POLZA_DEFAULT_MODEL },

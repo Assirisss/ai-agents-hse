@@ -17,11 +17,10 @@ import { ResearchError } from './trends/schema.js'
 import { TrendResearchService } from './trends/service.js'
 import { registerTrendRoutes } from './trends/routes.js'
 import { RunpodBiRefNet, PhotoProcessingError, registerPhotoRoutes, type BackgroundRemover } from './wardrobe/photos.js'
+import { LocalCutout } from './wardrobe/local-cutout.js'
 import { WardrobeAgentError, WardrobeAgentService } from './wardrobe/agent.js'
-import { ProductResearch } from './research/products.js'
-import { OpenRouterWebSearch } from './research/connectors/openrouter-search.js'
-import { gatewayFromEnvironment } from './llm/gateway.js'
-import { PublicSearch } from './trends/web.js'
+import { ProductResearch, type ProductFinder } from './research/products.js'
+import { researchWebFromEnvironment } from './research/connectors/openrouter-search.js'
 import { registerWardrobeAgentRoutes } from './wardrobe/agent-routes.js'
 import type { ResearchPlanner } from './trends/planner.js'
 import { wardrobeVisionFromEnvironment, type WardrobeVision } from './wardrobe/vision.js'
@@ -50,6 +49,7 @@ type AppOptions = {
   secondBrain?: SecondBrainWardrobe
   /** Persistent wardrobe; tests get an in-memory one. */
   wardrobeStore?: WardrobeStore
+  wardrobeProducts?: ProductFinder
   planning?: PlanningService
   finance?: FinanceService
   financeChat?: FinanceChatService
@@ -59,7 +59,9 @@ type AppOptions = {
 
 export function createApp(trends?: TrendResearchService, options: AppOptions = {}) {
   const service = trends ?? new TrendResearchService(undefined, undefined, undefined, { memory: options.research?.trendMemory })
-  const { remover = new RunpodBiRefNet(), wardrobePlanner, vision = wardrobeVisionFromEnvironment(), planning, finance, financeChat, payments } = options
+  const { wardrobePlanner, vision = wardrobeVisionFromEnvironment(), planning, finance, financeChat, payments } = options
+  const runpod = options.remover ?? new RunpodBiRefNet()
+  const remover = options.remover ?? (runpod.configured ? runpod : new LocalCutout())
   const app = Fastify({ logger: false, bodyLimit: 8192, requestTimeout: 15000 })
   const publicOrigin = options.publicUrl ? new URL(options.publicUrl).origin : undefined
   app.addHook('onRequest', async (request, reply) => {
@@ -90,13 +92,8 @@ export function createApp(trends?: TrendResearchService, options: AppOptions = {
   app.addHook('onClose', async () => research.close())
   app.register(async (scope) => registerPhotoRoutes(scope, remover))
   const wardrobeStore = options.wardrobeStore ?? new WardrobeStore()
-  const publicSearch = new PublicSearch(undefined, process.env.TREND_SEARXNG_URL || undefined)
-  const gateway = gatewayFromEnvironment(process.env)
-  const productKey = gateway.provider === 'openrouter' ? gateway.apiKey : undefined
-  const productWeb = productKey && process.env.RESEARCH_WEB_SEARCH !== 'off'
-    ? new OpenRouterWebSearch(productKey, research.knowledge.db, publicSearch, process.env.RESEARCH_WEB_MODEL || undefined, Number(process.env.RESEARCH_WEB_DAILY_LIMIT || 150))
-    : publicSearch
-  const products = new ProductResearch(productWeb, { save: (card, image) => wardrobeStore.saveProduct(card, image), get: id => wardrobeStore.product(id) })
+  const products = options.wardrobeProducts ?? new ProductResearch(researchWebFromEnvironment(process.env, research.knowledge.db),
+    { save: (card, image) => wardrobeStore.saveProduct(card, image), get: id => wardrobeStore.product(id) })
   const stylist = new WardrobeAgentService(wardrobePlanner, (input, signal) => service.search(input, { signal }), facts => {
     service.memory.saveModuleContext('default', { module: 'wardrobe', source: 'Сводка из чата гардероба', facts })
   }, options.now, products)

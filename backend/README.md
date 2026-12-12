@@ -34,7 +34,7 @@ npm start     # Запуск собранного API после build
 | GET | `/api/trends/memory?profileId=default&query=` | История, число публикаций и оценок |
 | GET / DELETE | `/api/trends/profiles/:id/history/:runId` | Прочитать / удалить отчёт |
 | POST | `/api/trends/feedback` | `{profileId, url, verdict: "useful" / "not_useful"}` |
-| GET | `/api/wardrobe/photos/capabilities` | Наличие конфигурации BiRefNet |
+| GET | `/api/wardrobe/photos/capabilities` | Выбранный обработчик и доступность удаления фона |
 | POST | `/api/wardrobe/photos/remove-background` | Файл PNG/JPG/WebP → 202 и `{id, status}` |
 | GET | `/api/wardrobe/photos/jobs/:id` | Состояние обработки фото |
 | GET | `/api/wardrobe/photos/jobs/:id/result` | Готовый PNG с прозрачностью |
@@ -119,9 +119,9 @@ const result = await research.execute({
 
 [Архитектура, инструменты, форматы контекста и ограничения](../docs/trends.md).
 
-## Фото гардероба · BiRefNet на Runpod
+## Удаление фона у фото гардероба
 
-В `backend/.env` задайте `RUNPOD_API_KEY` и `RUNPOD_BIREFNET_ENDPOINT_ID`; перезапустите API. Ключ остаётся на backend. Без этих настроек каталог и сохранение оригиналов работают, а удаление фона возвращает явную ошибку 503. `configured` означает наличие настроек, не готовность worker.
+Если в `backend/.env` заданы `RUNPOD_API_KEY` и `RUNPOD_BIREFNET_ENDPOINT_ID`, API использует BiRefNet на Runpod. Ключ остаётся на сервере. В сборку также включён U²-Netp, который обрабатывает фото на CPU сервера, когда Runpod не настроен. Локальный процесс выполняет одну задачу за раз и завершается после выдачи PNG. `configured` сообщает, доступна ли конфигурация выбранного обработчика.
 
 Backend отправляет PNG в Runpod `/run`, возвращает ID задачи, проверяет состояние через `/status` и получает результат отдельно. Доступны только задачи, созданные этим экземпляром backend. Неподдерживаемые файлы, лимиты, сбои Runpod и `output.error` не считаются успешной обработкой. Тайм-аут ожидания в браузере — 10 минут; отмена передаётся Runpod по возможности. При сетевой ошибке отмена не гарантируется.
 

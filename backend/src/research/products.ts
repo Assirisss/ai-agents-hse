@@ -1,14 +1,16 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { request as http } from 'node:http'
 import { request as https } from 'node:https'
-import { load } from 'cheerio'
+import { load, type CheerioAPI } from 'cheerio'
 import type { z } from 'zod'
 import sharp from 'sharp'
 import type { AgentGarment, WardrobeCategory, WardrobeProduct, WardrobeSource } from '../../../shared/wardrobe-agent.js'
 import type { WardrobePhotoType } from '../../../shared/wardrobe-data.js'
 import type { WebFinding } from '../../../shared/trends.js'
 import { parsePage, PublicWebReader, type Resolver, type Transport, type WebResearch } from '../trends/web.js'
+import { canonicalUrl } from '../trends/ranking.js'
 import { colorsOfWord, words } from '../wardrobe/search.js'
+import { fitsRequiredFacets, matchesShoppingColor, productColors, publicShoppingTerms, shoppingCompanions, shoppingPrice, type ClothingShopping } from '../wardrobe/shopping.js'
 import type { toolSchemas } from '../wardrobe/agent-schema.js'
 
 const maxBytes = 5 * 1024 * 1024
@@ -83,8 +85,8 @@ function objects(value: unknown): Fields[] {
 const text = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 const hasType = (node: Fields, type: string) => [node['@type']].flat().some(value => typeof value === 'string' && value.split('/').pop() === type)
 
-export function extractProduct(html: string, pageUrl: string) {
-  const $ = load(html)
+export function extractProduct(html: string | CheerioAPI, pageUrl: string, allowMissingImage = false) {
+  const $ = typeof html === 'string' ? load(html) : html
   const meta = (key: string) => text($(`meta[property="${key}"], meta[name="${key}"]`).first().attr('content'))
   const nodes: Fields[] = []
   for (const el of $('script[type="application/ld+json"]').toArray()) {
@@ -109,13 +111,20 @@ export function extractProduct(html: string, pageUrl: string) {
   const image = [product?.image].flat().map(value => typeof value === 'string' ? value : objects(value)[0]?.url ?? objects(value)[0]?.contentUrl).find(Boolean)
   const imageUrl = link(image, pageUrl) ?? link(meta('og:image'), pageUrl)
   const name = (text(product?.name) || prop('name') || meta('og:title')).slice(0, 100)
-  if (!name || !imageUrl) return null
-  const price = String(offer?.price ?? amount).trim().replace(',', '.')
-  const currency = (text(offer?.priceCurrency) || meta('product:price:currency') || meta('og:price:currency') || prop('priceCurrency')).toUpperCase()
+  if (!name || (!imageUrl && !allowMissingImage)) return null
+  const price = String(offer?.price ?? amount).trim().replace(/[\u0020\u00a0\u202f](?=\d{3}(?:[.,]|$))/g, '').replace(',', '.')
+  const rawCurrency = (text(offer?.priceCurrency) || meta('product:price:currency') || meta('og:price:currency') || prop('priceCurrency')).toUpperCase()
+  const currency = rawCurrency === 'RUR' ? 'RUB' : rawCurrency
   const url = [product?.url, offer?.url, meta('og:url')].map(value => link(value, pageUrl)).find(candidate => candidate && new URL(candidate).origin === new URL(pageUrl).origin) ?? pageUrl
   const description = [text(product?.material), text(product?.description), meta('og:description'), micro.find('[itemprop="description"]').first().text(),
     micro.text().match(/Материал верха.{0,50}/i)?.[0]].filter(Boolean).join(' ').slice(0, 1800)
-  return { name, imageUrl, url, description, color: text(product?.color), offer: /^\d+(?:\.\d+)?$/.test(price) && /^[A-Z]{3}$/.test(currency) && Number(price) <= 999999999 ? { amount: Number(price), currency } : undefined }
+  const availability = text(offer?.availability) || meta('product:availability') || prop('availability')
+  const expires = Date.parse(text(offer?.priceValidUntil) || prop('priceValidUntil'))
+  const validPrice = /^\d+(?:\.\d+)?$/.test(price) && /^[A-Z]{3}$/.test(currency) && Number(price) > 0 && Number(price) <= 999999999 &&
+    !(Number.isFinite(expires) && expires + 86400_000 < Date.now())
+  const color = text(product?.color) || prop('color') || meta('product:color') || description.match(/(?:цвет|colou?r)\s*:\s*([\p{L} ]{2,60})(?=[),;.!]|$)/iu)?.[1].trim() || ''
+  return { name, imageUrl, url, description, color, offer: validPrice ? { amount: Number(price), currency } : undefined,
+    ...(availability && { availability }) }
 }
 
 // Public search terms come exclusively from this bilingual vocabulary. Personal names, brands,
@@ -158,14 +167,14 @@ const qualifiers = [
 ]
 
 /** Read only same-shop detail pages when the search engine returned a category listing. */
-function shopLinks(html: string, pageUrl: string) {
-  const $ = load(html)
+function shopLinks(html: string | CheerioAPI, pageUrl: string, limit = 3) {
+  const $ = typeof html === 'string' ? load(html) : html
   const anchors = $('a[data-product][href], a[itemprop="url"][href], a[href*="/product/"], a[href*="/products/"], a[href*="/product-"], a[href*="/p/"], a[href*="/catalog/"][href*=".html"], a[class*="product"][href]')
   const local = new Set<string>()
   for (const anchor of anchors.toArray()) {
     const target = link($(anchor).attr('href'), pageUrl)
     if (target && new URL(target).origin === new URL(pageUrl).origin && target !== pageUrl) local.add(target)
-    if (local.size >= 3) break
+    if (local.size >= limit) break
   }
   return local
 }
@@ -174,13 +183,151 @@ export type ProductQuery = z.infer<typeof toolSchemas.wardrobe_find_trend_items>
 type ProductContext = { garments: AgentGarment[]; sources: WardrobeSource[]; message: string }
 export interface ProductFinder {
   find(query: ProductQuery, context: ProductContext, signal: AbortSignal, onCost?: (usd: number) => void): Promise<WardrobeProduct[]>
+  shop?(query: ClothingShopping, garments: AgentGarment[], signal: AbortSignal, onCost?: (usd: number) => void): Promise<{ items: WardrobeProduct[]; checkedPages: number }>
   get(imageId: string): WardrobeProduct | undefined
 }
+
+const retailerHome = (host: string) => host.replace(/^www\./u, '')
+const childProduct = /детск|девочек|мальчиков|\bkids|junior|children/iu
+const unavailableOffer = /out[ _-]?of[ _-]?stock|sold[ _-]?out|discontinued|pre[ _-]?order|нет в наличии|распродан|недоступ/iu
+const neutral = new Set(['black', 'white', 'grey', 'beige', 'brown'])
+function styleMatch(category: WardrobeCategory, colors: ReturnType<typeof productColors>, garments: AgentGarment[]) {
+  const wardrobeColors = new Set(garments.map(g => g.color))
+  const related = garments.filter(g => shoppingCompanions[category].includes(g.category))
+  const sameColor = related.find(g => colors.includes(g.color))
+  const neutralPair = related.find(g => neutral.has(g.color) || colors.some(color => neutral.has(color)))
+  const match = sameColor ?? neutralPair
+  const palette = colors.some(color => wardrobeColors.has(color))
+  const reason = sameColor ? `Повторяет цвет вещи «${sameColor.name.slice(0, 100)}» из вашего гардероба.`
+    : neutralPair && colors.length ? `Нейтральные оттенки подойдут для сочетания с вашей вещью «${neutralPair.name.slice(0, 100)}».`
+      : palette ? 'Оттенок встречается в вашем гардеробе.' : 'Характеристики подтверждены на странице магазина.'
+  return { score: (palette ? 3 : 0) + (match && colors.length ? 2 : 0), reason }
+}
+
+const befreeCatalogs: Record<string, readonly [string?, string?]> = {
+  рубашка: ['muzhskaya/rubaski-muzskie', 'zhenskaya/bluzki-i-rubaski'], блузка: [undefined, 'zhenskaya/bluzki-i-rubaski'],
+  джинсы: ['muzhskaya/dzinsy-muzskie', 'zhenskaya/dzinsy'], куртка: ['muzhskaya/kurtki-muzskie', 'zhenskaya/kurtki'],
+  футболка: ['muzhskaya/muz-futbolki-i-longslivy', 'zhenskaya/futbolki-i-topy'], платье: [undefined, 'zhenskaya/platya'],
+}
+
+function catalogUrls(query: ClothingShopping) {
+  const inRoubles = !query.budget || query.budget.currency === 'RUB'
+  if (!inRoubles || query.children) return []
+  const [, type] = query.garment
+  const gender = query.requirements.gender
+  const [men, women] = befreeCatalogs[type] ?? []
+  const befree = [gender !== 'женский' ? men : undefined, gender !== 'мужской' ? women : undefined].flatMap(path => path ? [`https://befree.ru/${path}`] : [])
+  const sela = type === 'рубашка' ? [
+    ...(gender !== 'женский' ? ['https://www.sela.ru/eshop/men/rubashki/'] : []),
+    ...(gender !== 'мужской' ? ['https://www.sela.ru/eshop/women/rubashki_i_bluzy/'] : []),
+  ] : []
+  const terms = publicShoppingTerms(query)
+  const lamoda = new URL('https://www.lamoda.ru/catalogsearch/result/')
+  lamoda.searchParams.set('q', terms)
+  const candidates = [...befree, ...sela, lamoda.href]
+  return candidates.filter(url => !query.retailer || retailerHome(new URL(url).hostname) === query.retailer)
+}
+
 export class ProductResearch implements ProductFinder {
   constructor(private web: Pick<WebResearch, 'search'>,
-    private attachments: { save(card: WardrobeProduct, image: ProductImage): void; get(id: string): WardrobeProduct | undefined },
+    private attachments: { save(card: WardrobeProduct, image?: ProductImage): void; get(id: string): WardrobeProduct | undefined },
     private reader = new PublicWebReader(), private download = downloadProductImage) {}
   get(id: string) { return this.attachments.get(id) }
+  async shop(query: ClothingShopping, garments: AgentGarment[], signal: AbortSignal, onCost?: (usd: number) => void) {
+    const [category, , matchesType] = query.garment
+    const terms = publicShoppingTerms(query)
+    const marketplace = query.retailer ? ` site:${query.retailer}` : ''
+    const searchHint = query.budget?.currency === 'USD' ? ' USD' : query.budget?.currency === 'EUR' ? ' EUR' : ''
+    const requested = `${terms} купить цена${searchHint}${marketplace}`
+    const excluded = new Set(query.excludeUrls.map(canonicalUrl))
+    const visited = new Set<string>()
+    const discoveryDeadline = Date.now() + 28_000
+    let checkedPages = 0
+    const matchesRetailer = (url: URL) => !query.retailer || retailerHome(url.hostname) === query.retailer
+    const page = async (url: string, catalog: boolean, browseLinks: boolean) => {
+      const address = canonicalUrl(url)
+      if (!address || visited.has(address) || excluded.has(address) || !matchesRetailer(new URL(address))) return null
+      visited.add(address)
+      try {
+        const duration = Math.min(5000, Math.max(1, discoveryDeadline - Date.now()))
+        const result = await this.reader.get(address, AbortSignal.any([signal, AbortSignal.timeout(duration)]))
+        if (!matchesRetailer(new URL(result.url))) return null
+        checkedPages++
+        const $ = load(result.text)
+        const product = catalog ? null : extractProduct($, result.url, true)
+        const links = !product && browseLinks ? [...shopLinks($, result.url, catalog ? 7 : 3)] : []
+        return { url: result.url, product, links }
+      } catch { signal.throwIfAborted(); return null }
+    }
+    const scan = async (urls: string[], catalog = false, browseLinks = true) => {
+      const results: NonNullable<Awaited<ReturnType<typeof page>>>[] = []
+      // Limit live DOMs. Keep only extracted fields and short link lists between batches.
+      for (let i = 0; i < urls.length && Date.now() < discoveryDeadline; i += 2) {
+        const batch = await Promise.all(urls.slice(i, i + 2).map(url => page(url, catalog, browseLinks)))
+        for (const result of batch) if (result) results.push(result)
+      }
+      return results
+    }
+    const search = async () => {
+      try { return (await this.web.search(requested, AbortSignal.any([signal, AbortSignal.timeout(15_000)]), undefined, { onWebUsage: onCost }))
+        .filter(hit => query.children || !childProduct.test(hit.title ?? '')).slice(0, 8).map(hit => hit.url) }
+      catch { signal.throwIfAborted(); return [] }
+    }
+    const catalogs = catalogUrls(query)
+    const [hits, catalogPages] = await Promise.all([search(), scan(catalogs, true)])
+    const catalogDetails = catalogPages.flatMap(result => result.links)
+    const pages = await scan([...hits, ...catalogDetails.slice(0, 20)])
+    const linked = pages.flatMap(result => result.links)
+    const extraPages = await scan([...new Set(linked)].filter(url => !visited.has(url)).slice(0, 8), false, false)
+    const checkedAt = new Date().toISOString()
+    const found = [...pages, ...extraPages].flatMap(result => {
+      const { product } = result
+      const url = canonicalUrl(result.url)
+      if (!product || !url || excluded.has(url) || !matchesType.test(product.name) || unavailableOffer.test(product.availability ?? '')) return []
+      const description = `${product.name} ${product.description} ${new URL(url).pathname}`
+      if ((!query.children && childProduct.test(description)) || !fitsRequiredFacets(description, query.requirements)) return []
+      const colors = productColors(product.name + ' ' + product.color)
+      if (!matchesShoppingColor(product.name + ' ' + product.color, query)) return []
+      const minorPrice = product.offer ? Math.round(product.offer.amount * 100) : null
+      if (query.budget && (product.offer?.currency !== query.budget.currency || minorPrice === null || minorPrice > query.budget.maxMinor)) return []
+      return [{ product, url, minorPrice, ...styleMatch(category, colors, garments) }]
+    })
+    const seen = new Set<string>()
+    const byPrice = (a: typeof found[number], b: typeof found[number]) => (a.minorPrice ?? Infinity) - (b.minorPrice ?? Infinity)
+    const choices = found.sort((a, b) => Number(!a.product.offer) - Number(!b.product.offer) || (query.preferLowerPrice ? byPrice(a, b) || b.score - a.score : b.score - a.score || byPrice(a, b)))
+      .filter(item => !seen.has(item.url) && seen.add(item.url)).slice(0, 3)
+    const items: WardrobeProduct[] = []
+    for (const { product, url, minorPrice, reason } of choices) {
+      const shop = retailerHome(new URL(url).hostname)
+      const offer = product.offer
+      const currency = offer?.currency
+      const supported = currency === 'RUB' || currency === 'EUR' || currency === 'USD'
+      const source: WardrobeSource = { id: 'offer-' + createHash('sha256').update(url).digest('hex').slice(0, 16), title: product.name, url,
+        publishedAt: null, checkedAt, sourceName: shop, read: true, excerpt: offer ? shoppingPrice(offer.amount, offer.currency) : 'Цена на странице не подтверждена.' }
+      const styling = product.color ? [reason, `Цвет в карточке магазина — ${product.color.slice(0, 60)}.`].join(' ') : reason
+      const draft: WardrobeProduct['draft'] = { name: product.name, category, priceMinor: supported ? minorPrice : null,
+        currency: supported ? currency : 'RUB', ...(!supported && offer ? { originalOffer: offer } : {}), priority: 'normal', url, notes: styling }
+      const id = 'product-' + randomUUID()
+      const card: WardrobeProduct = { id, kind: 'product', draft, shop, offer, reason: styling, source }
+      let image: ProductImage | undefined
+      if (product.imageUrl && Date.now() < discoveryDeadline + 8000) {
+        const photo = await this.download(product.imageUrl, AbortSignal.any([signal, AbortSignal.timeout(3500)])).catch(() => undefined)
+        if (photo) {
+          const bytes = await sharp(photo.bytes, { limitInputPixels: 10_000_000 }).resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 82 }).toBuffer().catch(() => undefined)
+          if (bytes) image = { bytes, type: 'image/webp' }
+        }
+      }
+      signal.throwIfAborted()
+      try {
+        const stored = image ? { ...card, imageId: id } : card
+        this.attachments.save(stored, image)
+        items.push(stored)
+      } catch { items.push(card) }
+    }
+    return { items, checkedPages }
+  }
+
   async find(query: ProductQuery, context: ProductContext, signal: AbortSignal, onCost?: (usd: number) => void) {
     const { garments, sources } = context
     const choices = styles.filter(s => !query.excludeCategories.includes(s.category) && (!query.category || s.category === query.category))
@@ -254,7 +401,7 @@ export class ProductResearch implements ProductFinder {
         if (i < discoveryCount && i + 4 >= discoveryCount) urls.push(...[...detailLinks].filter(url => !urls.includes(url)).slice(0, 8))
         i += batch.length
         for (const p of results) {
-          if (!p || seen.has(p.url) || !style.match.test(p.name)) continue
+          if (!p || !p.imageUrl || seen.has(p.url) || !style.match.test(p.name)) continue
           const matchesProduct = (heading: string) => qualifiers.every(pattern => !pattern.test(heading) || pattern.test(p.name + ' ' + p.description))
           const reference = evidence.flatMap(source => {
             const headings = evidenceSections.get(source.id)

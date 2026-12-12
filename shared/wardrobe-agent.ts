@@ -25,13 +25,13 @@ export type WardrobeSnapshot = {
 export type WardrobeAction = { id: string; reason: string } & (
   | { kind: 'outfit'; name: string; notes: string; garmentIds: string[] }
   | { kind: 'purchase'; draft: WardrobePurchaseDraft; imageId?: string }
-  | { kind: 'product'; draft: WardrobePurchaseDraft; imageId: string; shop: string; source: WardrobeSource; offer?: { amount: number; currency: string } }
+  | { kind: 'product'; draft: WardrobePurchaseDraft; imageId?: string; shop: string; source: WardrobeSource; offer?: { amount: number; currency: string } }
   | { kind: 'garment'; draft: WardrobeGarmentDraft }
   | { kind: 'update'; garmentId: string; expectedUpdatedAt: string; draft: WardrobeGarmentDraft; replacePhoto?: boolean }
   | { kind: 'wear'; outfitId: string; outfitName: string; expectedUpdatedAt: string; date: string }
 )
 export type WardrobeProduct = Extract<WardrobeAction, { kind: 'product' }>
-export type WardrobeSource = { id: string; title: string; url: string; publishedAt: string | null; sourceName: string; read?: boolean; excerpt?: string }
+export type WardrobeSource = { id: string; title: string; url: string; publishedAt: string | null; sourceName: string; read?: boolean; excerpt?: string; checkedAt?: string }
 export type WardrobeTrace = { tool: string; status: 'ok' | 'error'; summary: string; durationMs: number }
 export type WardrobeAgentReply = {
   text: string; status: 'completed' | 'limited' | 'unavailable'; provider: string | null
@@ -54,7 +54,7 @@ export type WardrobeChatRequest = {
   message: string; history: { role: 'user' | 'assistant'; content: string }[]
   snapshot: WardrobeSnapshot; today: string; allowTrends: boolean; trendTopic: string
   photoContext?: WardrobePhotoContext[]
-  attachments?: { id: string; name: string; processing: 'original' | 'background-removed' }[]
+  attachments?: { id: string; name: string; processing: 'original' | 'background-removed'; sourceImageId?: string }[]
   currentImageIds?: string[]
   turnId?: string
   /** Real weather and calendar of `today`, so the stylist can dress for the day. */

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { WardrobePhotoInspection } from '../../../shared/wardrobe-agent.js'
 import { garmentDraftSchema } from './agent-schema.js'
 import { readLimitedText } from '../trends/http.js'
-import { chatGateway, chatHeaders, gatewayFromEnvironment, type GatewayProvider } from '../llm/gateway.js'
+import { chatGateway, chatHeaders, gatewayFromEnvironment, POLZA_DEFAULT_VISION_MODEL, type GatewayProvider } from '../llm/gateway.js'
 
 export class WardrobeVisionError extends Error {
   constructor(message: string, readonly statusCode = 502, readonly code = 'vision_unavailable') { super(message) }
@@ -108,7 +108,7 @@ export { GatewayWardrobeVision as OpenRouterWardrobeVision }
 
 function wardrobeVisionModel(env: NodeJS.ProcessEnv, provider: GatewayProvider) {
   return provider === 'polza'
-    ? env.WARDROBE_POLZA_VISION_MODEL?.trim() || env.POLZA_MODEL?.trim() || chatGateway(provider).defaultModel
+    ? env.WARDROBE_POLZA_VISION_MODEL?.trim() || env.POLZA_MODEL?.trim() || POLZA_DEFAULT_VISION_MODEL
     : env.WARDROBE_VISION_MODEL?.trim() || DEFAULT_WARDROBE_VISION_MODEL
 }
 

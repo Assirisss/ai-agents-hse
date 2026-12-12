@@ -5,6 +5,7 @@ import { diaryQuestion } from '../health/diary-question.js'
 import { dispatch } from '../planning/agent.js'
 import { calendarDayPattern, type ParseContext } from '../planning/dateparse.js'
 import { addDays } from '../planning/time.js'
+import { clothingShopping, shoppingDiscussion } from '../wardrobe/shopping.js'
 import { domains } from './schema.js'
 
 export type SectionRequest = { domain: OrchestratorDomain; message: string }
@@ -17,7 +18,7 @@ const stems: Record<OrchestratorDomain, RegExp> = {
   wardrobe: /гардероб|одежд|(?<!\p{L})образ(?:а|у|ом|ы|ов|ами|ах|е)?(?!\p{L})|надеть|наден|одеть|стилист|куртк|пальто|погод|wardrobe|outfit|wear|cloth|weather/u,
   research: /исслед|источник|стат(?:ь[яиюе]|ей)|публикаци|тренд|новост|литератур|документ|research|source|paper|trend|article/u,
 }
-export function routeMessage(message: string): Routing {
+export function routeMessage(message: string, history?: OrchestratorAskRequest['history']): Routing {
   const requests = independentRequests(message)
   if (requests) {
     const selected = domains.filter(domain => requests.some(item => item.domain === domain))
@@ -27,10 +28,10 @@ export function routeMessage(message: string): Routing {
       research !== undefined && localDocumentQuestion(research.message) !== undefined
     return { intent: 'ask', domains: selected, confident, requests }
   }
-  return routeSingleMessage(message)
+  return routeSingleMessage(message, history)
 }
 
-function routeSingleMessage(message: string): Routing {
+function routeSingleMessage(message: string, history?: OrchestratorAskRequest['history']): Routing {
   const text = normalized(message)
   if (/(?:^|[^\p{L}])(?:подтверди(?:те|ть)?|подтверждаю|примени(?:те|ть)?|сохрани(?:те|ть)?\s+(?:этот\s+)?черновик|да[,\s]+(?:создавай|создай|сохраняй|применяй)|confirm|apply)(?!\p{L})/u.test(text)) {
     return { intent: 'confirm', domains: [], confident: true }
@@ -39,6 +40,7 @@ function routeSingleMessage(message: string): Routing {
   if (/^\/(?:finance|expense|income|transfer|edit|expenses|period|operations|balance|accounts|categories|drafts)(?:@\w+)?(?:\s|$)/u.test(text)) {
     return { intent: 'ask', domains: ['finance'], confident: true }
   }
+  if (clothingShopping(message, history) || shoppingDiscussion(message, history)) return { intent: 'ask', domains: ['wardrobe'], confident: true }
   if (publicLookup(text)) return { intent: 'ask', domains: ['research'], confident: true }
   if (localDocumentQuestion(message)) return { intent: 'ask', domains: ['research'], confident: true }
   const selected = domains.filter(domain => stems[domain].test(text))

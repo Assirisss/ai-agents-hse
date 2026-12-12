@@ -7,14 +7,20 @@
 ```dotenv
 LLM_PROVIDER=polza
 POLZA_API_KEY=
-POLZA_MODEL=mistralai/mistral-small-3.2-24b-instruct
-WARDROBE_POLZA_VISION_MODEL=
+POLZA_MODEL=google/gemini-3.5-flash-lite
+WARDROBE_POLZA_VISION_MODEL=mistralai/mistral-small-3.2-24b-instruct
+HEALTH_AI_PROVIDER=polza
+HEALTH_POLZA_MODEL=mistralai/mistral-small-3.2-24b-instruct
 PLANNING_LLM=
 ```
 
-Укажите значение `POLZA_API_KEY` из личного кабинета и перезапустите backend. Общий ассистент, исследователь, тренды, стилист и модель календаря используют `POLZA_MODEL`. Распознавание фото гардероба наследует этот ID, пока поле `WARDROBE_POLZA_VISION_MODEL` пустое. Для другой модели проверьте в каталоге поддержку инструментов для чатов, структурированного JSON для разбора свободного текста и изображений для распознавания фото. [Каталог Polza AI](https://polza.ai/models)
+Укажите значение `POLZA_API_KEY` из личного кабинета и перезапустите backend. Общий ассистент, исследователь, тренды, стилист и модель календаря используют `POLZA_MODEL`, по умолчанию Gemini 3.5 Flash-Lite. Распознавание фото гардероба сначала проверяет `WARDROBE_POLZA_VISION_MODEL`, затем явно заданный `POLZA_MODEL`. Если оба поля пустые, используется Mistral Small 3.2. Для другой модели проверьте в каталоге поддержку инструментов для чатов, структурированного JSON для разбора свободного текста и изображений для распознавания фото. [Каталог Polza AI](https://polza.ai/models)
 
-Для спорта и питания задайте `HEALTH_AI_PROVIDER=polza`. При пустом `HEALTH_POLZA_MODEL` тренер наследует `POLZA_MODEL`. Для финансового текста и чеков укажите `https://polza.ai/api/v1` в `FINANCE_TEXT_URL` и `FINANCE_VISION_URL`, идентификаторы моделей в `FINANCE_TEXT_MODEL` и `FINANCE_VISION_MODEL` и ключ Polza в обеих переменных `FINANCE_*_API_KEY`. BiRefNet обрабатывает фон через отдельный endpoint Runpod.
+Для спорта и питания задайте `HEALTH_AI_PROVIDER=polza`. Тренер использует `HEALTH_POLZA_MODEL` и может наследовать явно заданный `POLZA_MODEL`. При двух пустых полях используется Mistral Small 3.2 для инструментов тренера и распознавания еды. Для финансового текста и чеков укажите `https://polza.ai/api/v1` в `FINANCE_TEXT_URL` и `FINANCE_VISION_URL`, идентификаторы моделей в `FINANCE_TEXT_MODEL` и `FINANCE_VISION_MODEL` и ключ Polza в обеих переменных `FINANCE_*_API_KEY`. На демостенде для финансов используется Mistral Small 3.2. BiRefNet обрабатывает фон через отдельный endpoint Runpod.
+
+12 декабря 2026 года сравнили 17 моделей Polza на синтетических запросах по-русски. Проверяли вызов поиска товара с бюджетом, ответ по результатам поиска, выбор инструмента гардероба, ID вещей и JSON календарного черновика. Gemini выполнила все пять проверок за 7,4 с и 0,162 ₽ по данным `usage.cost_rub`. Mistral выполнила четыре за 13,8 с и 0,029 ₽, но включила товары вне бюджета и без наличия. Qwen3 235B правильно ограничила подбор товаров, но повторно вызвала поиск вместо подготовки образа. DeepSeek V4.1 Flash быстрее завершил серию, чем Mistral, но добавил варианты за пределами запроса о покупках. Запросы к GPT‑5.4 mini и GPT‑4.1 mini вернули HTTP 503. Тариф, указанный в карточке Gemini на момент проверки, составил 17,99 ₽ за 1 млн входных и 149,95 ₽ за 1 млн выходных токенов. [Gemini 3.5 Flash-Lite в каталоге Polza](https://polza.ai/models/google/gemini-3.5-flash-lite)
+
+В локальном Graphite Gemini подготовила образ за 4,2 с и 0,35 ₽, разобрала календарный текст за 1,5 с и 0,047 ₽. Mistral распознала синтетическое фото футболки за 2,4 с и 0,008 ₽. Приветствие, вопрос о возможностях и обсуждение прошлого ответа заняли от 1,4 до 2,1 с с одним обращением к модели на реплику, без запуска инструментов и создания черновиков. Это замеры отдельных запросов с тестовыми данными.
 
 Backend отправляет запросы чата на `https://polza.ai/api/v1/chat/completions` с серверным ключом. Отчёт показывает количество токенов, а поле `costUsd` остаётся пустым для Polza. Фактическую сумму в рублях смотрите в личном кабинете провайдера. Для веб-поиска в режиме Polza используется SearXNG, а без него — Google News RSS. [Документация Chat Completions](https://github.com/polza-ai/docs/blob/main/gaidy/chat-completions.mdx)
 

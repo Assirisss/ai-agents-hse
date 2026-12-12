@@ -12,6 +12,7 @@ export class PhotoProcessingError extends Error {
 export type PhotoJob = { id: string; status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'; error?: string }
 export interface BackgroundRemover {
   readonly configured: boolean
+  readonly provider?: string
   start(image: Buffer, contentType: string): Promise<PhotoJob>
   status(id: string): Promise<PhotoJob>
   result(id: string): Promise<Buffer>
@@ -128,7 +129,7 @@ export class RunpodBiRefNet implements BackgroundRemover {
 
 export async function registerPhotoRoutes(app: FastifyInstance, remover: BackgroundRemover) {
   app.addContentTypeParser(['image/jpeg', 'image/png', 'image/webp'], { parseAs: 'buffer', bodyLimit: maxBytes }, (_request, body, done) => done(null, body))
-  app.get('/api/wardrobe/photos/capabilities', async () => ({ provider: 'birefnet', configured: remover.configured }))
+  app.get('/api/wardrobe/photos/capabilities', async () => ({ provider: remover.provider ?? 'birefnet', configured: remover.configured }))
   app.post('/api/wardrobe/photos/remove-background', { bodyLimit: maxBytes }, async (request, reply) => {
     const contentType = request.headers['content-type']?.split(';')[0].trim().toLowerCase() ?? ''
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(contentType)) throw new PhotoProcessingError('Ожидается фотография JPG, PNG или WebP.', 415)

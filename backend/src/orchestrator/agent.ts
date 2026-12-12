@@ -9,7 +9,9 @@ import { HealthError } from '../health/schema.js'
 import { PlanningError } from '../planning/schema.js'
 import { localDate } from '../planning/time.js'
 import type { AgentMessage, ResearchPlanner } from '../trends/planner.js'
+import { clothingShopping } from '../wardrobe/shopping.js'
 import { BriefingService } from './briefing.js'
+import { conversationIntent, conversationTurn } from './conversation.js'
 import { continuesHealthDraft, readContinuation, routeMessage, sectionRequest, type Routing, type SectionRequest } from './router.js'
 import { askSchema, OrchestratorError } from './schema.js'
 import { titles, within } from './signals.js'
@@ -79,14 +81,16 @@ export class OrchestratorService extends BriefingService {
       const domain = toolDomain(tool.name)
       return !domain || enabled.includes(domain)
     })
-    const route = routeMessage(message)
+    const route = routeMessage(message, history)
+    const conversation = route.intent === 'ask' && !route.confident && !route.domains.length
+      ? conversationIntent(message, history ?? []) : undefined
     const lastDraft = pendingDrafts?.at(-1)
     const healthDraft = lastDraft?.domain === 'health' && enabled.includes('health') &&
       route.intent === 'ask' && (!route.domains.length || route.domains.length === 1 && route.domains[0] === 'health') &&
       continuesHealthDraft(message, history) ? this.dependencies.health?.store.draft(profile, lastDraft.id) : undefined
     const healthDraftId = healthDraft && !healthDraft.savedId ? healthDraft.id : undefined
     let contextualRequest: SectionRequest | undefined
-    if (route.intent === 'ask' && !route.domains.length) {
+    if (route.intent === 'ask' && !route.domains.length && !conversation) {
       contextualRequest = healthDraftId ? { domain: 'health', message } : readContinuation(message, history, { now, timeZone }) ??
         (section && enabled.includes(section) ? sectionRequest(message, section) : undefined)
       if (contextualRequest) {
@@ -114,7 +118,7 @@ export class OrchestratorService extends BriefingService {
       const remaining = workUntil - Date.now()
       if (remaining <= 0) throw new DOMException(deadlineNote, 'TimeoutError')
       // A stylist turn with web product search runs longer than an ordinary section answer.
-      const childMs = runtime.childMs ?? (tool === 'ask_health' || (tool === 'ask_wardrobe' && wantsTrends(message)) ? 145_000 : 65_000)
+      const childMs = runtime.childMs ?? (tool === 'ask_health' || (tool === 'ask_wardrobe' && wantsTrends(source)) ? 145_000 : 65_000)
       const child = AbortSignal.any([signal, AbortSignal.timeout(Math.min(childMs, remaining))])
       const domain = toolDomain(tool) ?? 'orchestrator'
       const step = { id: randomUUID(), tool, domain, request: requestText(raw, message) } as const
@@ -130,6 +134,7 @@ export class OrchestratorService extends BriefingService {
           this.invalidate(profile)
         }
         if (result.financeEvidence?.length) reply.financeEvidence = [...(reply.financeEvidence ?? []), ...result.financeEvidence].slice(0, 20)
+        if (result.stylistReply) reply.stylistReply = result.stylistReply
         if (result.stylistRequest) reply.stylistRequest = result.stylistRequest
         if (result.stylistProducts) reply.stylistProducts = [...(reply.stylistProducts ?? []), ...result.stylistProducts].slice(0, 12)
       } catch (error) {
@@ -148,9 +153,10 @@ export class OrchestratorService extends BriefingService {
       return result
     }
     const privateNotice = 'Результат по личным источникам будет показан пользователю отдельно.'
+    const deferredNotice = (result: ToolResult) => result.privateResearch ? privateNotice : result.shopping ? 'Проверенные предложения магазинов будут показаны пользователю отдельно.' : undefined
     const renderResults = (safe: boolean) => results.map(({ tool, result }) => {
       const domain = toolDomain(tool)
-      return (domain ? titles[domain] + '\n' : '') + (safe && result.privateResearch ? privateNotice : result.text)
+      return (domain && !result.shopping ? titles[domain] + '\n' : '') + ((safe && deferredNotice(result)) || result.text)
     }).join('\n\n')
     const rules = async () => {
       if (route.intent === 'briefing') {
@@ -173,6 +179,27 @@ export class OrchestratorService extends BriefingService {
         if (draft) reply.drafts.push(draft)
       } else if (acknowledgment) {
         reply.answer = 'Напишите, что нужно сделать дальше.'
+      } else if (conversation) {
+        const available = { planning: this.dependencies.planning, finance: this.dependencies.financeChat ?? this.dependencies.finance,
+          health: this.dependencies.health, wardrobe: this.dependencies.stylist, research: this.dependencies.research }
+        const turn = conversationTurn(conversation, message, history ?? [], enabled.filter(domain => available[domain]))
+        if (this.planner && mode !== 'rules') {
+          const planner = this.planner.forRun?.() ?? this.planner
+          const active = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+          trace.coordinatorProvider = planner.provider ?? null
+          try {
+            const output = await measureCall(trace.coordinator, () => within(planner.next(turn.messages, [], active), active))
+            reply.model = output.model ?? null
+            if (output.calls.length || !output.content.trim()) throw new OrchestratorError('Модель не вернула ответ для разговора.')
+            reply.answer = output.content.trim()
+            reply.route = 'agent'
+          } catch (error) {
+            if (runtime.signal?.aborted) throw error
+            reply.route = 'fallback'
+            trace.fallbackReason = fallbackReason(error)
+          }
+        }
+        reply.answer ||= turn.fallback
       } else if (this.planner && mode !== 'rules' && !route.confident) {
         reply.route = 'agent'
         const messages = agentMessages(message, history ?? [], route)
@@ -195,13 +222,16 @@ export class OrchestratorService extends BriefingService {
               if (!tool) throw new OrchestratorError('Модель запросила недоступный инструмент.')
               const raw: unknown = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments
               if (tool.name === 'finish') { reply.answer = parseAnswer(raw); break }
-              const key = tool.name === 'ask_health' ? tool.name : JSON.stringify([tool.name, raw])
-              const result = previous.get(key) ?? await delegate(tool.name, raw)
+              const clause = route.requests?.find(request => domainTool[request.domain] === tool.name)?.message
+              const shopping = tool.name === 'ask_wardrobe' && clothingShopping(clause ?? message, history)
+              const key = tool.name === 'ask_health' || shopping ? tool.name : JSON.stringify([tool.name, raw])
+              const result = previous.get(key) ?? await delegate(tool.name, raw, clause)
               previous.set(key, result)
               const outcome = result.outcome ?? 'ok'
-              const data = result.privateResearch ? { message: privateNotice } : result.data ?? { text: result.text.slice(0, 5000), draft: result.draft }
+              const notice = deferredNotice(result)
+              const data = notice ? { message: notice } : result.data ?? { text: result.text.slice(0, 5000), draft: result.draft }
               messages.push({ role: 'tool', tool_name: tool.name, tool_call_id: call.id, content: JSON.stringify({ outcome, data,
-                ...(outcome !== 'ok' && { error: result.privateResearch ? privateNotice : (result.reason ?? result.text).slice(0, 500) }) }) })
+                ...(outcome !== 'ok' && { error: notice ?? (result.reason ?? result.text).slice(0, 500) }) }) })
             }
           }
           if (!reply.answer) throw new OrchestratorError('Исчерпан лимит ходов модели.')
@@ -224,13 +254,13 @@ export class OrchestratorService extends BriefingService {
     reply.modelSafeAnswer = reply.answer || renderResults(true) || fallback
     if (!reply.answer) reply.answer = renderResults(false) || fallback
     else if (reply.route === 'agent') {
-      for (const { tool, result } of results) if (result.privateResearch) reply.answer += '\n\n' + titles[toolDomain(tool) ?? 'research'] + '\n' + result.text
+      for (const { tool, result } of results) if (deferredNotice(result)) reply.answer += '\n\n' + titles[toolDomain(tool) ?? 'research'] + '\n' + result.text
     }
     for (const draft of reply.drafts) {
       const instruction = 'Подтвердите в разделе «' + draft.confirmIn + '».'
       if (!reply.answer.includes(instruction)) reply.answer += '\n' + instruction
     }
-    if (touched.size && !signal.aborted) {
+    if (touched.size && !results.every(({ result }) => result.shopping) && !signal.aborted) {
       try { reply.insights = (await within(briefing(), AbortSignal.any([signal, AbortSignal.timeout(1500)]))).insights.filter(i => i.domains.some(d => touched.has(d))) }
       catch { /* Optional insights must never discard a completed answer. */ }
     }

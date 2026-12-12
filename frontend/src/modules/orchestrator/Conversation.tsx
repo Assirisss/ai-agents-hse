@@ -1,32 +1,42 @@
 import { memo, type RefObject, useLayoutEffect, useRef } from 'react'
 import Markdown from 'react-markdown'
 import type { Briefing, OrchestratorDomain, TurnTrace } from '../../../../shared/orchestrator'
-import type { WardrobeProduct } from '../../../../shared/wardrobe-agent'
 import { aiProviderName } from '../../lib/aiProvider'
 import type { SectionDestination } from '../../sectionRoute'
 import { askLimits, insightExpired, shortStepSummary } from '../../../../shared/orchestrator-display.mjs'
+import { wardrobeDisplayText } from '../../../../shared/wardrobe-display.mjs'
 import { Icon } from '../research/icons'
+import type { PendingChatPhoto } from '../wardrobe/chatPhotos'
+import { PHOTO_ACCEPT } from '../wardrobe/photoProcessor'
+import { BlobImage } from '../wardrobe/ui'
 import type { ProgressStep } from './api'
 import { domainNames } from './domains'
 import Insights, { type InsightActions } from './Insights'
 import type { useConversation } from './useConversation'
+import WardrobeCards, { ChatPhoto, Sources } from './WardrobeCards'
+import { safeExternalUrl } from './safeExternalUrl'
 
 const starters = {
   today: ['Что у меня сегодня?', 'Найди время для тренировки на этой неделе', 'Подбери образ на завтра'],
   planning: ['Когда я свободен завтра?', 'Что у меня на этой неделе?'],
   finance: ['Покажи баланс', 'На что ушло больше всего денег в этом месяце?'],
   health: ['Покажи прогресс за месяц', 'Предложи тренировку на сегодня'],
-  wardrobe: ['Подбери образ на завтра', 'Какие вещи я давно не носил?'],
+  wardrobe: ['Подбери образ на завтра', 'Найди рубашку до 4 000 ₽ в моём стиле', 'Какие вещи я давно не носил?'],
   research: ['Что нового в исследованиях сна?', 'Найди источники о силовых тренировках'],
 } satisfies Record<OrchestratorDomain | 'today', string[]>
 const routes = { rules: 'правила', agent: 'агент', fallback: 'резервный ответ по правилам' }
 const stepStatus = { running: 'В работе', ok: 'Готово', limited: 'Частичный результат', skipped: 'Пропущено', error: 'Ошибка' }
 const seconds = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
-const answerElements = ['p', 'strong', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']
+const answerElements = ['p', 'strong', 'em', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'blockquote', 'code', 'br']
+
+function comparableText(text: string) { return text.replace(/[*`]/g, '').replace(/\s+/g, ' ').trim() }
 
 const AssistantAnswer = memo(function AssistantAnswer({ text }: { text: string }) {
   return <div className="or-answer">
-    <Markdown allowedElements={answerElements} components={{ h1: 'h3', h2: 'h3' }} unwrapDisallowed>{text}</Markdown>
+    <Markdown skipHtml allowedElements={answerElements} urlTransform={url => safeExternalUrl(url) ?? ''} components={{
+      h1: 'h3', h2: 'h3', a: ({ href, children }) => href
+        ? <a href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a> : <span>{children}</span>,
+    }} unwrapDisallowed>{text}</Markdown>
   </div>
 })
 
@@ -68,7 +78,8 @@ function TraceDetails({ trace }: { trace: TurnTrace }) {
 }
 
 export default function Conversation({
-  chat, briefing, open, dialog, section, input, onInput, onAsk, onAction, onFeedback, onOpenSection, insightBusy, feedbackError, healthNotice, onClose,
+  chat, briefing, open, dialog, section, input, onInput, onAsk, onSubmit, onReset, onAction, onFeedback, onOpenSection, insightBusy,
+  feedbackError, healthNotice, onClose, photos, preparing, photoError, showPhotoControl, wardrobeProvider, onAttach, onRemovePhoto,
 }: {
   chat: ReturnType<typeof useConversation>
   briefing: Briefing | null
@@ -78,6 +89,8 @@ export default function Conversation({
   input: string
   onInput: (value: string) => void
   onAsk: (value: string) => void
+  onSubmit: () => void
+  onReset: () => void
   onAction: InsightActions['onAction']
   onFeedback: InsightActions['onFeedback']
   insightBusy: boolean
@@ -85,9 +98,17 @@ export default function Conversation({
   healthNotice?: string
   onOpenSection: (destination: SectionDestination) => void
   onClose: () => void
+  photos: PendingChatPhoto[]
+  preparing: boolean
+  photoError: string
+  showPhotoControl: boolean
+  wardrobeProvider: string | null
+  onAttach: (files: File[]) => void
+  onRemovePhoto: (id: string) => void
 }) {
-  const { turns, pending, stop, reset } = chat
+  const { turns, pending, stop, recordWardrobeAction } = chat
   const field = useRef<HTMLTextAreaElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const messages = useRef<HTMLDivElement>(null)
   const nearBottom = useRef(true)
@@ -96,10 +117,19 @@ export default function Conversation({
   useLayoutEffect(() => {
     if (!open) return
     const sheet = dialog.current!
-    sheet.showModal()
-    const focus = window.matchMedia('(pointer: coarse)').matches ? title : field
-    focus.current?.focus({ preventScroll: true })
-    return () => sheet.close()
+    const narrow = window.matchMedia('(max-width: 720px)')
+    function place() {
+      if (sheet.open) sheet.close()
+      if (narrow.matches) sheet.showModal()
+      else sheet.show()
+      if (narrow.matches) sheet.setAttribute('aria-modal', 'true')
+      else sheet.removeAttribute('aria-modal')
+      const focus = narrow.matches || window.matchMedia('(pointer: coarse)').matches ? title : field
+      focus.current?.focus({ preventScroll: true })
+    }
+    place()
+    narrow.addEventListener('change', place)
+    return () => { narrow.removeEventListener('change', place); sheet.close() }
   }, [dialog, open])
   useLayoutEffect(() => {
     const list = messages.current
@@ -110,44 +140,68 @@ export default function Conversation({
   }, [open, lastTurn, pending])
   const lastStep = pending?.steps.at(-1)
   const status = pending
-    ? lastStep ? `${stepDomain(lastStep)} · ${lastStep.tool} · ${stepStatus[lastStep.status]}` : 'Graphite готовит ответ…'
-    : lastTurn?.reply ? 'Ответ готов.' : lastTurn && !lastTurn.error ? 'Запрос остановлен.' : ''
+    ? pending.status ?? (lastStep ? `${stepDomain(lastStep)} · ${lastStep.tool} · ${stepStatus[lastStep.status]}` : 'Graphite готовит ответ…')
+    : lastTurn?.reply || lastTurn?.wardrobe || lastTurn?.legacyAnswer ? 'Ответ готов.' : lastTurn && !lastTurn.error ? 'Запрос остановлен.' : ''
 
   const clear = briefing?.checks.filter(check => check.status === 'clear').length ?? 0
   const checkWord = clear === 1 ? 'проверка' : clear >= 2 && clear <= 4 ? 'проверки' : 'проверок'
-  return <dialog id="or-chat" ref={dialog} className="or-drawer" role="dialog" aria-modal="true" aria-labelledby="or-chat-title"
+  return <dialog id="or-chat" ref={dialog} className="or-drawer" aria-labelledby="or-chat-title"
       onCancel={event => { event.preventDefault(); onClose() }} onClick={event => {
         if (event.target !== event.currentTarget) return
         const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
         if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose()
       }}>
     <header className="or-chat-header">
+      <span className="or-chat-emblem"><Icon name="answer" size={19}/></span>
       <div>
         <h2 id="or-chat-title" ref={title} tabIndex={-1}>Агент Graphite</h2>
-        <p>{section ? domainNames[section] : 'Все разделы'}</p>
+        <p>{showPhotoControl ? 'Стилист гардероба' : section ? domainNames[section] : 'Все разделы'}</p>
       </div>
-      <button type="button" className="or-link" disabled={!!pending || (!turns.length && !input)} onClick={() => {
-        reset()
-        onInput('')
+      <button type="button" className="or-icon-button" aria-label="Новый разговор" title="Новый разговор"
+        disabled={!!pending || preparing || (!turns.length && !input && !photos.length)} onClick={() => {
+        onReset()
         field.current?.focus({ preventScroll: true })
-      }}>Новый разговор</button>
+      }}><Icon name="plus"/></button>
       <button type="button" className="or-icon-button" aria-label="Закрыть разговор" onClick={onClose}><Icon name="close"/></button>
     </header>
     <div role="status" className="or-sr-only" aria-live="polite" aria-atomic="true">{status}</div>
-    <div className="or-messages" ref={messages} onScroll={event => {
+    <div className="or-messages" ref={messages} role="log" aria-label="История разговора" aria-live="off" onScroll={event => {
       const list = event.currentTarget
       nearBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 64
     }}>
       {turns.map(turn => {
         const active = turn.id === pending?.id
         const steps = active ? pending.steps : turn.reply?.steps ?? turn.steps ?? []
+        const wardrobeReply = turn.wardrobe ?? turn.reply?.stylistReply
+        const actions = wardrobeReply?.actions ?? turn.reply?.stylistProducts
+        const answer = turn.reply?.answer ?? (turn.wardrobe?.text ? wardrobeDisplayText(turn.wardrobe.text) : turn.legacyAnswer)
+        const answerText = comparableText(answer ?? '')
         return <article className="or-turn" key={turn.id} aria-label={'Вопрос: ' + turn.question}>
-          <div className="or-question"><span className="or-meta">Вы</span><p>{turn.question}</p></div>
+          <div className="or-question"><span className="or-sr-only">Вы</span><p>{turn.question}</p>
+            {!!turn.attachments?.length && <div className="or-message-photos">{turn.attachments.map(photo => <ChatPhoto key={photo.id} id={photo.id} alt={photo.name}/>)}</div>}
+          </div>
           <div className="or-response">
             <span className="or-meta">Graphite</span>
-            {steps.length > 0 && <Timeline steps={steps} active={active}/>}
+            {active && <div className="or-typing"><span aria-hidden="true"><i/><i/><i/></span>{pending.status ?? (lastStep ? `${stepDomain(lastStep)} · ${stepStatus[lastStep.status]}` : 'Готовлю ответ…')}</div>}
+            {answer && <AssistantAnswer text={answer}/>}
+            {turn.receipts?.map(receipt => {
+              const summary = wardrobeDisplayText(receipt.summary)
+              const showSummary = !answerText.includes(comparableText(summary))
+              const photoId = receipt.tool === 'wardrobe_remove_background' ? receipt.imageId : undefined
+              const { garmentId } = receipt
+              if (!showSummary && !photoId && !garmentId) return null
+              return <div className="or-tool-receipt" key={receipt.id}>
+                {showSummary && <p>{summary}</p>}
+                {photoId && <ChatPhoto id={photoId} alt="Фото без фона"/>}
+                {garmentId && <button className="or-link" type="button"
+                  onClick={() => onOpenSection({ domain: 'wardrobe', wardrobe: { itemId: garmentId } })}>Открыть вещь<Icon name="arrow" size={14}/></button>}
+              </div>
+            })}
+            {!!actions?.length && <WardrobeCards actions={actions} results={turn.actionResults} onApplied={recordWardrobeAction} onOpenSection={onOpenSection}/>}
+            {!!wardrobeReply?.sources.length && <Sources sources={wardrobeReply.sources}/>}
+            {turn.wardrobe?.warnings.map((warning, i) => <p className="or-note" key={i}>{warning}</p>)}
+            {steps.length > 0 && !active && <details className="or-evidence"><summary>Что проверено</summary><Timeline steps={steps} active={false}/></details>}
             {turn.reply ? <>
-              <AssistantAnswer text={turn.reply.answer}/>
               {turn.reply.financeEvidence?.map((evidence, index) => <button key={index} type="button" className="or-link"
                 onClick={() => onOpenSection({ domain: 'finance', financeEvidence: evidence })}>
                 {evidence.label} · операций: {evidence.count}<Icon name="arrow" size={14}/>
@@ -161,26 +215,20 @@ export default function Conversation({
                 <button className="or-link" type="button"
                   onClick={() => onOpenSection({ domain: draft.domain, draftId: draft.id })}>Открыть черновик в разделе «{domainNames[draft.domain]}»<Icon name="arrow" size={14}/></button>
               </div>)}
-              {turn.reply.stylistProducts?.length ? <>
-                <ProductCards products={turn.reply.stylistProducts} />
-                <button className="or-link" type="button" onClick={() => onOpenSection({ domain: 'wardrobe', stylistText: turn.reply!.stylistRequest ?? turn.question, stylistProducts: turn.reply!.stylistProducts })}>
-                  Добавить в список желаний<Icon name="arrow" size={14}/>
-                </button>
-              </> : turn.reply.stylistRequest && <button className="or-link" type="button" onClick={() => onOpenSection({ domain: 'wardrobe', stylistText: turn.reply!.stylistRequest })}>
-                Открыть подбор покупок в гардеробе
-              </button>}
               {turn.reply.trace && <TraceDetails trace={turn.reply.trace} />}
               {turn.reply.insights.length > 0 && <Insights insights={turn.reply.insights} briefing={briefing} onAction={onAction} onFeedback={onFeedback} busy={!!pending || insightBusy}/>}
               {turn.reply.notes.map((note, i) => <p className="or-note" key={i}>{note}</p>)}
               <small className="or-route">{[routes[turn.reply.route], aiProviderName(turn.reply.trace?.coordinatorProvider), turn.reply.model].filter(Boolean).join(' · ')}</small>
             </> : turn.error ? <p className="or-error" role="alert">{turn.error}</p>
-              : <p className="or-note">{active ? 'Готовлю ответ…' : 'Запрос остановлен.'}</p>}
+              : !active && !answer && <p className="or-note">Запрос остановлен.</p>}
           </div>
         </article>
       })}
       {!turns.length && <div className="or-opener">
         <h3>Чем помочь?</h3>
-        <p>Задайте вопрос об этом или другом разделе. Черновики можно проверить и сохранить на месте.</p>
+        <p>{showPhotoControl
+          ? 'Подберу образ или покупку. Прикрепите фото, чтобы разобрать вещь.'
+          : 'Спросите о своих делах, финансах, тренировках, гардеробе или исследованиях.'}</p>
         <div className="or-starters" role="group" aria-label="Примеры вопросов">
           {starters[section ?? 'today'].map(prompt => <button key={prompt} type="button" onClick={() => onAsk(prompt)}>{prompt}</button>)}
         </div>
@@ -194,40 +242,41 @@ export default function Conversation({
       </div>}
     </div>
     {feedbackError && <p className="or-error or-chat-error" role="alert">{feedbackError}</p>}
+    {photoError && <p className="or-error or-chat-error" role="alert">{photoError}</p>}
+    {(preparing || photos.length > 0) && <div className="or-attachment-tray">
+      {photos.map(photo => <div className="or-attachment-thumb" key={photo.id}>
+        <BlobImage blob={photo.photo.display} alt={photo.name} className="or-photo-preview"/>
+        <button type="button" aria-label={`Убрать фото «${photo.name}»`} onClick={() => onRemovePhoto(photo.id)}><Icon name="close" size={14}/></button>
+      </div>)}
+      {preparing && <p role="status">Подготавливаю фото…</p>}
+    </div>}
+    {wardrobeProvider && <p className="or-photo-provider" id="or-photo-provider">Обработка фото · {aiProviderName(wardrobeProvider) ?? wardrobeProvider}</p>}
     {healthNotice && <p className="or-provider-note" id="or-chat-health-notice">{healthNotice}</p>}
-    <form className="or-composer" onSubmit={event => { event.preventDefault(); onAsk(input) }}>
-      <textarea rows={2} maxLength={askLimits.message} ref={field} aria-label="Сообщение Graphite" placeholder="Напишите вопрос…" value={input}
+    <form className="or-composer" onSubmit={event => { event.preventDefault(); onSubmit() }}
+      onDragOver={event => { if (showPhotoControl && event.dataTransfer.types.includes('Files')) event.preventDefault() }}
+      onDrop={event => { if (showPhotoControl && event.dataTransfer.files.length) { event.preventDefault(); onAttach([...event.dataTransfer.files]) } }}>
+      {showPhotoControl && <>
+        <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={event => {
+          onAttach([...event.target.files ?? []]); event.target.value = ''
+        }}/>
+        <button type="button" className="or-icon-button or-attach" aria-label="Прикрепить фото" title="Прикрепить фото"
+          aria-describedby={wardrobeProvider ? 'or-photo-provider' : undefined}
+          disabled={preparing || !!pending || photos.length >= 3} onClick={() => fileInput.current?.click()}><Icon name="image" size={21}/></button>
+      </>}
+      <textarea rows={2} maxLength={askLimits.message} ref={field} aria-label="Сообщение Graphite" placeholder="Напишите сообщение…" value={input}
         aria-describedby={healthNotice ? 'or-chat-health-notice' : undefined}
+        onPaste={event => {
+          const files = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'))
+          if (showPhotoControl && files.length) { event.preventDefault(); onAttach(files) }
+        }}
         onChange={event => onInput(event.target.value)} onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
-            onAsk(input)
+            onSubmit()
           }
         }}/>
       {pending ? <button type="button" className="or-stop" onClick={stop}><span aria-hidden="true">■</span> Остановить</button>
-        : <button type="submit" className="or-send" aria-label="Отправить вопрос" title="Отправить вопрос" disabled={!input.trim()}><Icon name="send" size={20}/></button>}
+        : <button type="submit" className="or-send" aria-label="Отправить вопрос" title="Отправить вопрос" disabled={preparing || !input.trim() && !photos.length}><Icon name="send" size={20}/></button>}
     </form>
   </dialog>
-}
-
-const safeLink = (url: string) => /^https?:\/\//i.test(url) ? url : undefined
-function productPrice(item: WardrobeProduct) {
-  if (item.draft.priceMinor !== null) return new Intl.NumberFormat('ru-RU', { style: 'currency', currency: item.draft.currency, maximumFractionDigits: 0 }).format(item.draft.priceMinor / 100)
-  return item.offer ? `${item.offer.amount} ${item.offer.currency}` : ''
-}
-
-/** Product cards the stylist found online: photo, price and shop. The wishlist itself is changed only in the wardrobe. */
-function ProductCards({ products }: { products: WardrobeProduct[] }) {
-  return <ul className="or-products" aria-label="Найденные товары">{products.map(item => {
-    const link = safeLink(item.source.url) ?? safeLink(item.draft.url)
-    return <li key={item.id} className="or-product">
-      {/^product-[a-f0-9-]{36}$/i.test(item.imageId) && <img src={'/api/wardrobe/agent/attachments/' + encodeURIComponent(item.imageId)} alt={item.draft.name} loading="lazy" />}
-      <div>
-        <strong>{item.draft.name}</strong>
-        <span>{[productPrice(item), item.shop].filter(Boolean).join(' · ')}</span>
-        {item.reason && <p>{item.reason}</p>}
-        {link && <a href={link} target="_blank" rel="noopener noreferrer nofollow">Открыть в магазине</a>}
-      </div>
-    </li>
-  })}</ul>
 }

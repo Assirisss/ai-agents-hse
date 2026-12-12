@@ -881,7 +881,7 @@ test('plain ask disconnect aborts the in-flight planner', async t => {
   assert.equal(aborted, true)
 })
 
-test('a prepared stylist card hands the original request to the owner and keeps reported metrics', async t => {
+test('a prepared stylist card reaches the unified reply with its reported metrics', async t => {
   const store = new WardrobeStore()
   t.after(() => store.close())
   const svc = service(t, { wardrobeStore: store, stylist: { chat: async () => ({
@@ -893,7 +893,8 @@ test('a prepared stylist card hands the original request to the owner and keeps 
   const message = 'Что надеть на прогулку?'
   const reply = await svc.ask('default', { message })
   assert.equal(reply.stylistRequest, message)
-  assert.match(reply.answer, /подготовит карточку заново/)
+  assert.deepEqual(reply.stylistReply?.actions.map(item => item.id), ['card'])
+  assert.equal(reply.steps.filter(step => step.tool === 'ask_wardrobe').length, 1)
   assert.deepEqual(reply.drafts, [])
   assert.deepEqual(reply.trace.usage, { modelCalls: 1, promptTokens: 32, completionTokens: 9, costUsd: null })
 })

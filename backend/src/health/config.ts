@@ -1,5 +1,5 @@
 import { StructuredHealthAssistant, UnavailableHealthAssistant, type HealthAssistant } from './ai.js'
-import { chatGateway, POLZA_DEFAULT_MODEL } from '../llm/gateway.js'
+import { chatGateway, POLZA_DEFAULT_VISION_MODEL } from '../llm/gateway.js'
 import { RunpodPlanner } from '../llm/runpod.js'
 import { GatewayPlanner, type ResearchPlanner } from '../trends/planner.js'
 import { HealthChatCompletion } from './chat-completion.js'
@@ -35,7 +35,7 @@ export function healthAiConfiguration(env: NodeJS.ProcessEnv = process.env, fetc
   }
   if ((provider === 'openrouter' || provider === 'polza') && gatewayKey) {
     const model = provider === 'polza'
-      ? env.HEALTH_POLZA_MODEL?.trim() || env.POLZA_MODEL?.trim() || POLZA_DEFAULT_MODEL
+      ? env.HEALTH_POLZA_MODEL?.trim() || env.POLZA_MODEL?.trim() || POLZA_DEFAULT_VISION_MODEL
       : env.HEALTH_OPENROUTER_MODEL?.trim() || 'google/gemini-2.5-flash-lite'
     return {
       assistant: new StructuredHealthAssistant(new HealthChatCompletion(provider, gatewayKey, model, fetcher), provider),
