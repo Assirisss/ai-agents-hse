@@ -16,10 +16,19 @@ export function analysisIntent(raw: string): FinanceAnalysisKind | undefined {
   if (/необычн|подозрительн|аномал|дубликат|странн[а-яё]*\s+(?:трат|расход|списан)/iu.test(text)) return 'unusual'
   if (/(?:как[\s\S]*прошл|итог|сводк|отч[её]т)[\s\S]*недел|недельн[а-яё]*\s+(?:сводк|отч[её]т|итог)/iu.test(text)) return 'weekly'
   if (/(?:почему|за\s+сч[её]т\s+чего|объясни|разбери|проанализируй|сравни)[\s\S]*(?:расход|трат|списан|деньг)|(?:расход|трат)[\s\S]*(?:почему|измен|вырос|увелич|снизил|уменьшил)/iu.test(text)) return 'changes'
-  if (/(?:категор|расход|трат|деньг|покуп)/iu.test(text) && /больше\s+всего|крупнейш|сам[а-яё]*\s+крупн|(?:^|[^а-яё])топ(?:$|[^а-яё])|разбивк|детализац|по\s+категори/iu.test(text)) return 'breakdown'
+  if (/(?:категор|расход|трат|деньг|покуп)/iu.test(text) && /больше\s+всего|крупнейш|сам[а-яё]*\s+(?:крупн|больш)|(?:^|[^а-яё])топ(?:$|[^а-яё])|разбивк|детализац|по\s+категори/iu.test(text)) return 'breakdown'
   return undefined
 }
 const normalize = (text: string) => text.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е')
+
+export function asksTopExpenseCategory(raw: string) {
+  const question = normalize(raw.trim()).replace(/^\/finance(?:@\w+)?\s+/u, '').replace(/\s+/gu, ' ').replace(/[.!?]+$/u, '').trimEnd()
+  const ranking = question.replace(/ (?:в (?:этом|текущем|прошлом|предыдущем) месяце|за (?:этот|текущий|прошлый|предыдущий) месяц)$/u, '')
+  return /^какая категория расходов (?:(?:была|оказалась) )?(?:самая (?:большая|крупная)|самой (?:большой|крупной)|крупнейшая|крупнейшей)$/u.test(ranking) ||
+    /^какая (?:самая (?:большая|крупная)|крупнейшая) категория расходов$/u.test(ranking) ||
+    /^на какую категорию(?: расходов)? (?:я )?потратил[аи]? больше всего$/u.test(ranking)
+}
+
 function matches<T extends Account | Category>(text: string, items: T[]) {
   const tokens = normalize(text).split(/[^\p{L}\p{N}]+/u)
   return items.filter(item => {

@@ -7,7 +7,7 @@
 ```dotenv
 LLM_PROVIDER=polza
 POLZA_API_KEY=
-POLZA_MODEL=openai/gpt-4o-mini
+POLZA_MODEL=mistralai/mistral-small-3.2-24b-instruct
 WARDROBE_POLZA_VISION_MODEL=
 PLANNING_LLM=
 ```
