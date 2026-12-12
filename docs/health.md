@@ -64,7 +64,7 @@ npm run dev
 
 ## Подключение моделей
 
-На стенде включён `HEALTH_AI_PROVIDER=polza`. Спорт использует `POLZA_API_KEY` и модель `openai/gpt-4o-mini` из `POLZA_MODEL`. Поле `HEALTH_POLZA_MODEL` позволяет выбрать отдельную модель для этого раздела. [Настройки Polza AI](llm.md)
+На стенде включён `HEALTH_AI_PROVIDER=polza`. Спорт использует `POLZA_API_KEY` и модель `mistralai/mistral-small-3.2-24b-instruct` из `POLZA_MODEL`. Поле `HEALTH_POLZA_MODEL` позволяет выбрать отдельную модель для этого раздела. [Настройки Polza AI](llm.md)
 
 При пустом `HEALTH_AI_PROVIDER` тренер подключается к настроенному спортивному endpoint или остаётся отключённым. Готовый endpoint настраивается по инструкции Runpod. [Настройка Runpod, бюджет и запуск](health-runpod.md)
 

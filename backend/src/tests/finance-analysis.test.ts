@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import type { FinanceAnalysis, FinanceSnapshot, Operation, Payment } from '../../../shared/finance.js'
+import type { OrchestratorReply } from '../../../shared/orchestrator.js'
 import { analyzeFinance, analysisPeriods, analysisRequestSchema, renderAnalysis } from '../finance/analysis.js'
 import { analysisIntent, resolveAnalysisRequest } from '../finance/analysis-intent.js'
 import { emptyFinance, MemoryFinanceStore } from '../finance/store.js'
@@ -152,6 +153,39 @@ test('spending ranking reaches the analysis agent and preserves category totals 
   const withoutModel = await runFinanceAgent(port, text, { now })
   assert.equal(withoutModel.method, 'rules')
   assert.match(withoutModel.text, /Больше всего расходов в категории «Продукты»: 3\s000,00/)
+})
+
+test('the assistant locks the largest category to the current Moscow month before model tool calls', async t => {
+  const clock = () => new Date('2026-12-11T21:05:00Z')
+  const store = new MemoryFinanceStore(), finance = new FinanceService(store, undefined, undefined, { now: clock })
+  const data = snapshot()
+  data.operations.push(
+    entry('november-food', '2026-11-10', 7_000_000),
+    entry('december-home', '2026-12-12', 3_500_000, { categoryId: 'home', description: 'Аренда' }),
+    entry('december-food', '2026-12-10', 1_000_000),
+    entry('future-food', '2026-12-13', 8_000_000),
+  )
+  await store.transact('review', target => Object.assign(target, data))
+  const planner: ResearchPlanner = { async next(messages) {
+    const reports = messages.filter(item => item.tool_name === 'finance_expense_breakdown')
+    if (reports.length < 2) return { content: '', calls: [{ name: 'finance_expense_breakdown', arguments: { from: '2026-11-01', to: '2026-11-30' } }] }
+    const report = JSON.parse(reports.at(-1)!.content) as FinanceAnalysis
+    return { content: '', calls: [{ name: 'finance_explain_analysis', arguments: { factIds: [report.facts[0]!.id] } }] }
+  } }
+  const financeChat = new FinanceChatService(finance, planner, clock)
+  const app = createApp(undefined, { now: clock, finance, financeChat })
+  t.after(() => app.close())
+  const response = await app.inject({ method: 'POST', url: '/api/orchestrator/ask?profileId=review', payload: {
+    message: 'Какая категория расходов была самой большой в этом месяце?', section: 'finance', mode: 'auto',
+  } })
+  assert.equal(response.statusCode, 200)
+  const reply = response.json<OrchestratorReply>()
+  assert.match(reply.answer, /За 2026-12-01 — 2026-12-12/)
+  assert.match(reply.answer, /Больше всего расходов в категории «Дом»: 35\s000,00/)
+  assert.doesNotMatch(reply.answer, /2026-11|2026-12-13/)
+  assert.deepEqual(reply.financeEvidence?.[0]?.operationIds, ['december-home', 'december-food'])
+  assert.equal(reply.trace.usage?.modelCalls, 2)
+  assert.deepEqual(reply.drafts, [])
 })
 
 test('scope resolution clarifies missing parameters and explicit new requests reset old filters', () => {

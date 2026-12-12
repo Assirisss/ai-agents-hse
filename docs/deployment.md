@@ -23,7 +23,7 @@ GRAPHITE_DEMO_PASSWORD_HASH='PASTE_BCRYPT_HASH'
 APP_ENV_FILE=./.env.backend
 ```
 
-Файл `.env.backend` предназначен для настроек backend. Для стенда задайте `LLM_PROVIDER=polza`, `HEALTH_AI_PROVIDER=polza` и модель `openai/gpt-4o-mini`. Ключ и настройки финансовых моделей заполните по [конфигурации Polza](llm.md). На VPS поиск по внутренним источникам использует BM25 (`RESEARCH_EMBEDDER=none`), а внешний поиск использует SearXNG. `GRAPHITE_DEMO_IMAGE_TAG` задаёт тег обоих предварительно загруженных образов, по умолчанию `20261211`.
+Файл `.env.backend` предназначен для настроек backend. Для стенда задайте `LLM_PROVIDER=polza`, `HEALTH_AI_PROVIDER=polza` и модель `mistralai/mistral-small-3.2-24b-instruct`. Ключ и настройки финансовых моделей заполните по [конфигурации Polza](llm.md). На VPS поиск по внутренним источникам использует BM25 (`RESEARCH_EMBEDDER=none`), а внешний поиск использует SearXNG. `GRAPHITE_DEMO_IMAGE_TAG` задаёт тег обоих предварительно загруженных образов, по умолчанию `20261211`.
 
 ```sh
 docker compose --env-file .env.defense -p graphite-defense -f compose.yaml -f compose.defense.yaml config --quiet
