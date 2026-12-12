@@ -18,7 +18,7 @@ export const clientToolSchemas = {
 }
 export type WardrobeClientToolName = keyof typeof clientToolSchemas
 export type WardrobeClientCall = { id: string; name: WardrobeClientToolName; arguments: unknown }
-export const imageReferenceSchema = z.object({ id, name: z.string().max(120), processing: z.enum(['original', 'background-removed']) }).strict()
+export const imageReferenceSchema = z.object({ id, name: z.string().max(120), processing: z.enum(['original', 'background-removed']), sourceImageId: id.optional() }).strict()
 export const toolReceiptSchema = z.object({ id, tool: z.string().max(80), summary: z.string().max(1000), garmentId: id.optional(), imageId: id.optional() }).strict()
 export const clientToolResultSchema = z.object({
   ok: z.boolean(), error: z.string().max(1200).optional(),

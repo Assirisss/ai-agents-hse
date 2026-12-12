@@ -211,6 +211,8 @@ export default function WardrobePage({ repository = serverWardrobeRepository, de
           {TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={view === id ? 'is-on' : ''} onClick={() => setViewState(id)}>{label}</button>)}
         </nav>
         <div className="w-actions">
+          {openAssistant && <button className="w-btn w-btn-ghost" type="button" aria-haspopup="dialog" aria-controls="or-chat"
+            onClick={event => openAssistant(event.currentTarget)}><Icon name="chat" />Спросить стилиста</button>}
           <button className="w-btn w-btn-ghost" disabled={loading || !!loadError} onClick={() => setAdd({})}><Icon name="plus" />Добавить вещи</button>
         </div>
       </header>

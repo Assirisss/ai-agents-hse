@@ -1,7 +1,7 @@
 import type { GarmentPhoto } from './types'
 import type { WardrobePhotoInspection } from '../../../../shared/wardrobe-agent'
 
-export type ChatAsset = { id: string; name: string; photo: GarmentPhoto; createdAt: string; inspections?: { focus: string; result: WardrobePhotoInspection }[] }
+export type ChatAsset = { id: string; name: string; photo: GarmentPhoto; createdAt: string; sourceImageId?: string; inspections?: { focus: string; result: WardrobePhotoInspection }[] }
 /** Photo bytes stay in this browser, including attachments discussed without adding a garment. */
 export function createChatAssets(namespace: string) {
   const database = new Promise<IDBDatabase>((resolve, reject) => {

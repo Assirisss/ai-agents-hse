@@ -15,13 +15,16 @@ function changes(value: unknown): Partial<WardrobeGarmentDraft> {
 }
 export function createChatToolExecutor(options: {
   repository: WardrobeRepository; assets: ChatAssets; allowedImageIds: string[]
-  apply: (action: WardrobeAction, photo?: GarmentPhoto) => Promise<string>
+  apply: (action: WardrobeAction, photo?: GarmentPhoto) => Promise<string | { message: string; recordId?: string }>
+  photoPolicy?: { requiresCutout: boolean; allowAdd: boolean; targetIds: string[] }
   inspect?: typeof inspectChatPhoto; removeBackground?: typeof removePhotoBackground
   onResult?: (result: WardrobeClientResult) => void
 }) {
   const allowed = new Set(options.allowedImageIds)
   const completed = new Map<string, WardrobeClientResult>()
   const inspections = new Map<string, Awaited<ReturnType<typeof inspectChatPhoto>>>()
+  const fingerprints = new Map<string, Promise<string>>()
+  const backgroundFailures = new Map<string, WardrobeClientResult>()
   async function source(id: unknown): Promise<ChatAsset> {
     if (typeof id !== 'string' || id.length > 100) throw new Error('Укажите реальный imageId из вложений или поиска гардероба.')
     if (id.startsWith('garment:')) {
@@ -33,6 +36,31 @@ export function createChatToolExecutor(options: {
     const asset = await options.assets.get(id)
     if (!asset) throw new Error('Вложение недоступно. Прикрепите фотографию ещё раз.')
     return asset
+  }
+  function fingerprint(asset: ChatAsset) {
+    const existing = fingerprints.get(asset.id)
+    if (existing) return existing
+    const hash = asset.photo.original.arrayBuffer().then(buffer => crypto.subtle.digest('SHA-256', buffer))
+      .then(buffer => [...new Uint8Array(buffer)].map(byte => byte.toString(16).padStart(2, '0')).join(''))
+    fingerprints.set(asset.id, hash)
+    return hash
+  }
+  async function targetGuard(asset: ChatAsset, hash: string): Promise<WardrobeClientResult | undefined> {
+    const targets = options.photoPolicy?.targetIds ?? []
+    if (targets.length && !targets.includes(asset.id)) {
+      const matches = await Promise.all(targets.map(async id => {
+        const target = await options.assets.get(id)
+        return target && await fingerprint(target) === hash
+      }))
+      if (!matches.some(Boolean)) return { ok: false, code: 'cutout_mismatch', error: 'Это фото относится к другому сообщению.' }
+    }
+  }
+  async function cutoutGuard(asset: ChatAsset, hash: string): Promise<WardrobeClientResult | undefined> {
+    const mismatch = await targetGuard(asset, hash)
+    if (mismatch) return mismatch
+    if (options.photoPolicy?.requiresCutout && asset.photo.processing !== 'background-removed') {
+      return backgroundFailures.get(hash) ?? { ok: false, code: 'cutout_required', error: 'Сначала уберите фон у выбранного фото. Вещь ещё не добавлена.' }
+    }
   }
   async function inspect(asset: ChatAsset, focus: string, signal: AbortSignal) {
     const key = `${asset.id}:${focus}`
@@ -56,11 +84,33 @@ export function createChatToolExecutor(options: {
     let result: WardrobeClientResult
     if (call.name === 'wardrobe_inspect_image' || call.name === 'wardrobe_add_from_image') {
       const asset = await source(args.imageId)
-      const actionId = `image-${asset.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+      let actionId = ''
       if (call.name === 'wardrobe_add_from_image') {
-        const existing = (await options.repository.list()).find(item => item.id === `stylist-${actionId}`)
+        if (options.photoPolicy && !options.photoPolicy.allowAdd) return { ok: false, code: 'add_not_requested', error: 'Пользователь попросил обработать фото без добавления вещи.' }
+        const hash = await fingerprint(asset)
+        const blocked = await cutoutGuard(asset, hash)
+        if (blocked) return blocked
+        signal.throwIfAborted()
+        const originalActionId = `image-${hash}`
+        const cutoutActionId = originalActionId + '-cutout'
+        const cleaned = asset.photo.processing === 'background-removed'
+        actionId = cleaned ? cutoutActionId : originalActionId
+        const existingIds = new Set([`stylist-${originalActionId}`, `stylist-${cutoutActionId}`, `stylist-image-${asset.id}`])
+        const existing = (await options.repository.list()).find(item => existingIds.has(item.id))
         if (existing) {
-          const result: WardrobeClientResult = { ok: true, garment: metadata(existing), receipt: { id: call.id, tool: call.name, summary: `Вещь «${existing.name}» уже в гардеробе. Повторная запись не создана.`, garmentId: existing.id, imageId: asset.id } }
+          const upgrade = cleaned && existing.photo.processing !== 'background-removed'
+          if (upgrade) {
+            const version = existing.updatedAt.replace(/[^0-9]/g, '').slice(0, 20)
+            const action: WardrobeAction = { id: `cutout-${hash}-${version}`, kind: 'update', garmentId: existing.id, expectedUpdatedAt: existing.updatedAt,
+              draft: metadata(existing), reason: 'Удаление фона у ранее добавленной вещи', replacePhoto: true }
+            signal.throwIfAborted()
+            await options.apply(action, asset.photo)
+          }
+          const summary = upgrade
+            ? `Фото вещи «${existing.name}» обновлено. Повторная запись не создана.`
+            : `Вещь «${existing.name}» уже в гардеробе. Повторная запись не создана.`
+          const garment = upgrade ? (await options.repository.list()).find(item => item.id === existing.id) ?? existing : existing
+          const result: WardrobeClientResult = { ok: true, garment: metadata(garment), receipt: { id: call.id, tool: call.name, summary, garmentId: existing.id, imageId: asset.id } }
           completed.set(call.id, result)
           options.onResult?.(result)
           return result
@@ -81,28 +131,53 @@ export function createChatToolExecutor(options: {
         const draft = { ...inspection.draft, ...changes(args.overrides ?? {}) }
         const action: WardrobeAction = { id: actionId, kind: 'garment', draft, reason: inspection.description }
         signal.throwIfAborted()
-        const summary = await options.apply(action, asset.photo)
-        const saved = (await options.repository.list()).find(item => item.id === `stylist-${actionId}`)
+        const applied = await options.apply(action, asset.photo)
+        const summary = typeof applied === 'string' ? applied : applied.message
+        const recordId = typeof applied === 'string' ? undefined : applied.recordId
+        const saved = (await options.repository.list()).find(item => item.id === (recordId ?? `stylist-${actionId}`))
         if (!saved) throw new Error('Вещь после добавления была удалена. Повтор не восстанавливает её.')
         result = { ok: true, inspection, garment: metadata(saved), receipt: { id: call.id, tool: call.name, summary, garmentId: saved.id, imageId: asset.id } }
       }
     } else if (call.name === 'wardrobe_remove_background') {
       const asset = await source(args.imageId)
-      const id = asset.photo.processing === 'background-removed' ? asset.id : `cutout-${call.id}`
+      const hash = await fingerprint(asset)
+      const mismatch = await targetGuard(asset, hash)
+      if (mismatch) return mismatch
+      const failed = backgroundFailures.get(hash)
+      if (failed) return failed
+      const id = asset.photo.processing === 'background-removed' ? asset.id : `cutout-${hash}`
       const previous = asset.photo.processing === 'background-removed' ? asset : await options.assets.get(id)
-      const cleaned = previous ?? { id, name: asset.name, createdAt: new Date().toISOString(), photo: await (options.removeBackground ?? removePhotoBackground)(asset.photo.original, signal), inspections: asset.inspections }
-      signal.throwIfAborted()
-      if (!previous) await options.assets.put(cleaned)
+      try {
+        if (!previous) {
+          const processed = await (options.removeBackground ?? removePhotoBackground)(asset.photo.original, signal)
+          if (processed.processing !== 'background-removed' || !processed.display.size) throw new Error('Сервис не вернул фото без фона.')
+          signal.throwIfAborted()
+          await options.assets.put({ id, name: asset.name, createdAt: new Date().toISOString(), sourceImageId: asset.id,
+            photo: { ...processed, original: asset.photo.original }, inspections: asset.inspections })
+        }
+      } catch (cause) {
+        if (signal.aborted) throw cause
+        const failure: WardrobeClientResult = { ok: false, code: 'cutout_unavailable', retryable: true, error: 'Не удалось убрать фон. Исходное фото осталось в чате.' }
+        backgroundFailures.set(hash, failure)
+        return failure
+      }
       allowed.add(id)
-      result = { ok: true, image: { id, name: asset.name, processing: 'background-removed' }, receipt: { id: call.id, tool: call.name, summary: 'Фон удалён. Исходная фотография сохранена.', imageId: id } }
+      result = { ok: true, image: { id, name: asset.name, processing: 'background-removed' }, receipt: { id: call.id, tool: call.name, summary: 'Фон удалён. Фото без фона готово.', imageId: id } }
     } else if (call.name === 'wardrobe_update_garment' || call.name === 'wardrobe_replace_photo') {
+      if (options.photoPolicy?.requiresCutout) return { ok: false, code: 'add_only', error: 'Пользователь попросил добавить вещь с обработанным фото.' }
       const garment = (await options.repository.list()).find(item => item.id === args.garmentId)
       if (!garment) throw new Error('Вещь не найдена. Сначала найди её в гардеробе.')
-      const photo = call.name === 'wardrobe_replace_photo' ? (await source(args.imageId)).photo : undefined
+      const replacement = call.name === 'wardrobe_replace_photo' ? await source(args.imageId) : undefined
+      if (replacement) {
+        const blocked = await cutoutGuard(replacement, await fingerprint(replacement))
+        if (blocked) return blocked
+      }
+      const photo = replacement?.photo
       const draft = { ...metadata(garment), ...(photo ? {} : changes(args.changes)) }
       const action: WardrobeAction = { id: call.id, kind: 'update', garmentId: garment.id, expectedUpdatedAt: String(args.expectedUpdatedAt), draft, reason: 'Изменение по запросу в чате', ...(photo ? { replacePhoto: true } : {}) }
       signal.throwIfAborted()
-      const summary = await options.apply(action, photo)
+      const applied = await options.apply(action, photo)
+      const summary = typeof applied === 'string' ? applied : applied.message
       const saved = (await options.repository.list()).find(item => item.id === garment.id)
       if (!saved) throw new Error('Вещь удалена после изменения.')
       result = { ok: true, garment: metadata(saved), receipt: { id: call.id, tool: call.name, summary: photo ? `Фотография «${saved.name}» обновлена.` : summary, garmentId: saved.id } }

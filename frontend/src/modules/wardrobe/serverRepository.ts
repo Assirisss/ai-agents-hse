@@ -78,9 +78,38 @@ export async function loadPhoto(photo: GarmentPhoto | StoredPhoto): Promise<Garm
 const withoutPhoto = <T extends { photo?: unknown }>(value: T): Omit<T, 'photo'> => { const copy = { ...value }; delete copy.photo; return copy }
 
 /** The wardrobe lives in the backend database; this repository only talks to `/api/wardrobe/data`. */
-export function createServerWardrobeRepository(base = '/api/wardrobe/data', namespace = 'graphite-wardrobe'): WardrobeRepository {
+export function createServerWardrobeRepository(base = '/api/wardrobe/data', namespace = 'graphite-wardrobe') {
   const garmentUrl = (id: string) => `${base}/garments/${encodeURIComponent(id)}`
   const list = () => request<Garment[]>(`${base}/garments`)
+  async function applyAgentActionWithReceipt(action: Parameters<WardrobeRepository['applyAgentAction']>[0], photo?: GarmentPhoto) {
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(action.id)) throw new Error('Недопустимый идентификатор действия.')
+    const now = new Date().toISOString()
+    const id = `stylist-${action.id}`
+    let body: Record<string, unknown>
+    if (action.kind === 'outfit') {
+      const garments = await list()
+      if (action.garmentIds.length < 1 || action.garmentIds.length > 20 || new Set(action.garmentIds).size !== action.garmentIds.length || action.garmentIds.some(garmentId => !garments.some(item => item.id === garmentId))) throw new Error('Состав изменился или недопустим: проверьте вещи и попросите стилиста обновить образ.')
+      const draft = validateOutfit({ name: action.name, notes: action.notes, layers: arrangeOutfitLayers(action.garmentIds, garments) })
+      body = { id: action.id, kind: 'outfit', outfit: { ...draft, id, createdAt: now, updatedAt: now } }
+    } else if (action.kind === 'purchase' || action.kind === 'product') {
+      if (action.imageId && !photo) throw new Error('Фотография предложения недоступна.')
+      body = { id: action.id, kind: action.kind, photo: photo ? await upload(photo) : undefined, item: { ...validateWishlist(action.draft), id, status: 'planned', createdAt: now, updatedAt: now } }
+    } else if (action.kind === 'garment') {
+      if (!photo) throw new Error('Сначала добавьте фотографию вещи.')
+      const garment = validateGarment({ ...action.draft, id, photo, createdAt: now, updatedAt: now })
+      body = { id: action.id, kind: 'garment', garment: withoutPhoto(garment), photo: await upload(photo) }
+    } else if (action.kind === 'update') {
+      const previous = (await list()).find(item => item.id === action.garmentId)
+      if (!previous || previous.updatedAt !== action.expectedUpdatedAt) throw new Error('Вещь изменилась или удалена после ответа стилиста. Попросите обновить предложение.')
+      if (action.replacePhoto && !photo) throw new Error('Не передана новая фотография.')
+      const garment = validateGarment({ ...previous, ...action.draft, updatedAt: now })
+      body = { id: action.id, kind: 'update', garment: withoutPhoto(garment), expectedUpdatedAt: action.expectedUpdatedAt, photo: action.replacePhoto && photo ? await upload(photo) : undefined }
+    } else if (action.kind === 'wear') {
+      validateWearDate(action.date)
+      body = { id: action.id, kind: 'wear', outfitId: action.outfitId, date: action.date, expectedUpdatedAt: action.expectedUpdatedAt }
+    } else throw new Error('Неизвестное действие стилиста.')
+    return send<{ message: string; recordId?: string }>(`${base}/actions`, 'POST', body)
+  }
   return {
     namespace,
     list,
@@ -128,37 +157,10 @@ export function createServerWardrobeRepository(base = '/api/wardrobe/data', name
       if (!photo) throw new Error('Для покупки нужна новая фотография вещи.')
       return send(`${base}/wishlist/${encodeURIComponent(id)}/purchase`, 'POST', { garment: withoutPhoto(valid), photo })
     },
-    async applyAgentAction(action, photo) {
-      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(action.id)) throw new Error('Недопустимый идентификатор действия.')
-      const now = new Date().toISOString()
-      const id = `stylist-${action.id}`
-      let body: Record<string, unknown>
-      if (action.kind === 'outfit') {
-        const garments = await list()
-        if (action.garmentIds.length < 1 || action.garmentIds.length > 20 || new Set(action.garmentIds).size !== action.garmentIds.length || action.garmentIds.some(garmentId => !garments.some(item => item.id === garmentId))) throw new Error('Состав изменился или недопустим: проверьте вещи и попросите стилиста обновить образ.')
-        const draft = validateOutfit({ name: action.name, notes: action.notes, layers: arrangeOutfitLayers(action.garmentIds, garments) })
-        body = { id: action.id, kind: 'outfit', outfit: { ...draft, id, createdAt: now, updatedAt: now } }
-      } else if (action.kind === 'purchase' || action.kind === 'product') {
-        if (action.imageId && !photo) throw new Error('Фотография предложения недоступна.')
-        body = { id: action.id, kind: action.kind, photo: photo ? await upload(photo) : undefined, item: { ...validateWishlist(action.draft), id, status: 'planned', createdAt: now, updatedAt: now } }
-      } else if (action.kind === 'garment') {
-        if (!photo) throw new Error('Сначала добавьте фотографию вещи.')
-        const garment = validateGarment({ ...action.draft, id, photo, createdAt: now, updatedAt: now })
-        body = { id: action.id, kind: 'garment', garment: withoutPhoto(garment), photo: await upload(photo) }
-      } else if (action.kind === 'update') {
-        const previous = (await list()).find(item => item.id === action.garmentId)
-        if (!previous || previous.updatedAt !== action.expectedUpdatedAt) throw new Error('Вещь изменилась или удалена после ответа стилиста. Попросите обновить предложение.')
-        if (action.replacePhoto && !photo) throw new Error('Не передана новая фотография.')
-        const garment = validateGarment({ ...previous, ...action.draft, updatedAt: now })
-        body = { id: action.id, kind: 'update', garment: withoutPhoto(garment), expectedUpdatedAt: action.expectedUpdatedAt, photo: action.replacePhoto && photo ? await upload(photo) : undefined }
-      } else if (action.kind === 'wear') {
-        validateWearDate(action.date)
-        body = { id: action.id, kind: 'wear', outfitId: action.outfitId, date: action.date, expectedUpdatedAt: action.expectedUpdatedAt }
-      } else throw new Error('Неизвестное действие стилиста.')
-      return (await send<{ message: string }>(`${base}/actions`, 'POST', body)).message
-    },
+    async applyAgentAction(action, photo) { return (await applyAgentActionWithReceipt(action, photo)).message },
+    applyAgentActionWithReceipt,
     importSecondBrain: () => send<WardrobeImportReport>(`${base}/import/secondbrain`, 'POST'),
-  }
+  } satisfies WardrobeRepository & { applyAgentActionWithReceipt: typeof applyAgentActionWithReceipt }
 }
 
 export const serverWardrobeRepository = createServerWardrobeRepository()

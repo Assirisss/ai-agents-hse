@@ -17,6 +17,7 @@ import { ResearchError } from './trends/schema.js'
 import { TrendResearchService } from './trends/service.js'
 import { registerTrendRoutes } from './trends/routes.js'
 import { RunpodBiRefNet, PhotoProcessingError, registerPhotoRoutes, type BackgroundRemover } from './wardrobe/photos.js'
+import { LocalCutout } from './wardrobe/local-cutout.js'
 import { WardrobeAgentError, WardrobeAgentService } from './wardrobe/agent.js'
 import { ProductResearch, type ProductFinder } from './research/products.js'
 import { researchWebFromEnvironment } from './research/connectors/openrouter-search.js'
@@ -58,7 +59,9 @@ type AppOptions = {
 
 export function createApp(trends?: TrendResearchService, options: AppOptions = {}) {
   const service = trends ?? new TrendResearchService(undefined, undefined, undefined, { memory: options.research?.trendMemory })
-  const { remover = new RunpodBiRefNet(), wardrobePlanner, vision = wardrobeVisionFromEnvironment(), planning, finance, financeChat, payments } = options
+  const { wardrobePlanner, vision = wardrobeVisionFromEnvironment(), planning, finance, financeChat, payments } = options
+  const runpod = options.remover ?? new RunpodBiRefNet()
+  const remover = options.remover ?? (runpod.configured ? runpod : new LocalCutout())
   const app = Fastify({ logger: false, bodyLimit: 8192, requestTimeout: 15000 })
   const publicOrigin = options.publicUrl ? new URL(options.publicUrl).origin : undefined
   app.addHook('onRequest', async (request, reply) => {

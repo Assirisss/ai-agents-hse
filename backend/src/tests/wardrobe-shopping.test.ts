@@ -45,13 +45,15 @@ test('both chat routes return verified offer links, preserve budget through foll
   const photo = Buffer.from('private photo data')
   store.saveGarment({ ...worn, createdAt: worn.updatedAt }, { display: photo, original: photo, processing: 'original', displayType: 'image/jpeg', originalType: 'image/jpeg' })
   const queries: string[] = []
+  let currentReads = 0
+  let peakReads = 0
   const shop = 'https://shop.example'
-  const product = (name: string, price?: number, currency = 'RUB', extra: Record<string, string> = {}) =>
-    `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name,
+  const product = (name: string, price?: number, currency = 'RUB', extra: Record<string, string> = {}, description = '') =>
+    `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name, description,
       offers: price === undefined ? undefined : { '@type': 'Offer', price, priceCurrency: currency, ...extra } })}</script>`
   const pages = new Map([
     ['/catalog', '<a href="/product/blue">Рубашка</a><a href="/product/navy">Рубашка</a><a href="/product/expensive">Рубашка</a>'],
-    ['/product/blue', product('Голубая хлопковая рубашка', 2399)], ['/product/navy', product('Тёмно-синяя рубашка', 3199)],
+    ['/product/blue', product('Хлопковая рубашка', 2399, 'RUB', {}, 'Рубашка из хлопка (цвет: голубой)')], ['/product/navy', product('Тёмно-синяя рубашка', 3199)],
     ['/product/expensive', product('Белая рубашка', 4999)], ['/product/no-price', product('Рубашка неизвестной цены')],
     ['/product/no-stock', product('Серая рубашка', 2000, 'RUB', { availability: 'https://schema.org/OutOfStock' })],
     ['/product/stale', product('Зелёная рубашка', 2000, 'RUB', { priceValidUntil: '2001-01-01' })],
@@ -59,7 +61,11 @@ test('both chat routes return verified offer links, preserve budget through foll
     ['/product/wrong-type', product('Футболка с пуговицами', 1999)],
   ])
   const reader = new PublicWebReader(async () => [{ address: '8.8.8.8', family: 4 }], async target => {
+    currentReads++
+    peakReads = Math.max(peakReads, currentReads)
+    await new Promise<void>(resolve => setImmediate(resolve))
     const body = target.origin === shop && pages.get(target.pathname)
+    currentReads--
     return { status: body ? 200 : 404, headers: {}, text: body || '', url: target.href }
   })
   const products = new ProductResearch({ search: async query => {
@@ -71,7 +77,7 @@ test('both chat routes return verified offer links, preserve budget through foll
   const app = createApp(undefined, { wardrobeStore: store, wardrobeProducts: products, now,
     wardrobePlanner: { provider: 'fixture', next: async messages => {
       modelCalls++
-      assert.match(messages.at(-1)?.content ?? '', /Голубая хлопковая рубашка/)
+      assert.match(messages.at(-1)?.content ?? '', /Хлопковая рубашка/)
       assert.match(messages.at(-1)?.content ?? '', /Джинсы NIKprivate/)
       assert.doesNotMatch(messages.at(-1)?.content ?? '', /private calendar|private-image|closet-local-id|bottoms/)
       return { content: '{"choices":[{"product":1,"with":[1,8],"reason":"casual"}]}', calls: [] }
@@ -88,6 +94,7 @@ test('both chat routes return verified offer links, preserve budget through foll
   assert.deepEqual(specialist.sources.map(source => source.url), [shop + '/product/blue', shop + '/product/navy'])
   assert.ok(specialist.sources.every(source => source.checkedAt && source.read))
   assert.match(specialist.actions[0].reason, /Джинсы NIKprivate/)
+  assert.match(specialist.actions[0].reason, /голубой/)
   assert.equal(specialist.actions[0].kind === 'product' && specialist.actions[0].imageId, undefined)
   assert.equal(store.wishlist().length, 0)
 
@@ -116,4 +123,5 @@ test('both chat routes return verified offer links, preserve budget through foll
   assert.equal(modelCalls, 1)
   assert.deepEqual(queries, ['рубашка купить цена', 'рубашка купить цена', 'рубашка купить цена', 'рубашка голубой купить цена', 'рубашка купить цена'])
   assert.ok(queries.every(query => !/private|closet|photo|4000/.test(query)))
+  assert.ok(peakReads <= 2, 'Shop reads keep at most two product documents live at once')
 })

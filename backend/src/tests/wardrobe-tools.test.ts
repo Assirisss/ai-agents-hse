@@ -126,7 +126,7 @@ void test('a completed write remains acknowledged when the next model call fails
   try {
     const execute = createChatToolExecutor({ ...s, allowedImageIds: [s.id] })
     const model = planner((_messages, round) => { if (round) throw new Error('model unavailable'); return [{ name: 'wardrobe_add_from_image', arguments: { imageId: s.id } }] })
-    const reply = await new WardrobeAgentService(model).chat(s.request, active(), undefined, execute)
+    const reply = await new WardrobeAgentService(model).chat({ ...s.request, message: 'Сохрани оригинал' }, active(), undefined, execute)
     assert.equal(reply.status, 'limited')
     assert.match(reply.text, /добавлена/)
     assert.equal((await s.repository.list()).length, 1)
@@ -146,7 +146,7 @@ void test('real HTTP stream round-trips browser tools and single-use results wit
   }
   try {
     const execute = createChatToolExecutor({ ...s, allowedImageIds: [s.id] })
-    const reply = await askStylist(s.request, active(), undefined, execute)
+    const reply = await askStylist({ ...s.request, message: 'Сохрани оригинал' }, active(), undefined, execute)
     assert.equal(reply.status, 'completed')
     assert.equal((await s.repository.list()).length, 1)
     assert.ok(token)
@@ -319,5 +319,54 @@ void test('confirming a product keeps the photo and explains a paused cutout; re
     assert.equal(items[0].priceMinor, 9000)
     assert.equal(items[0].photo?.processing, 'original')
     assert.equal((await readAgentSnapshot(s.repository)).wishlist[0].url, draft.url)
+  } finally { await s.assets.close() }
+})
+
+void test('a requested cutout must succeed before the browser can add the same photo', async () => {
+  const s = await setup()
+  try {
+    let removals = 0
+    const photoPolicy = { requiresCutout: true, allowAdd: true, targetIds: [s.id] }
+    const cmd = (id: string, name: WardrobeClientCall['name'], imageId = s.id) => ({ id, name, arguments: { imageId } })
+    const failed = createChatToolExecutor({ ...s, allowedImageIds: [s.id], photoPolicy,
+      removeBackground: async () => { removals++; throw new Error('CV is unavailable') } })
+    assert.equal((await failed(cmd('early-add', 'wardrobe_add_from_image'), active())).code, 'cutout_required')
+    assert.equal((await failed(cmd('failed-cutout', 'wardrobe_remove_background'), active())).code, 'cutout_unavailable')
+    assert.equal((await failed(cmd('raw-fallback', 'wardrobe_add_from_image'), active())).ok, false)
+    assert.equal((await failed(cmd('failed-repeat', 'wardrobe_remove_background'), active())).ok, false)
+    assert.equal(removals, 1)
+    assert.equal((await s.repository.list()).length, 0)
+    assert.equal(s.inspections(), 0)
+
+    const display = new Blob(['transparent PNG'], { type: 'image/png' })
+    const retry = createChatToolExecutor({ ...s, allowedImageIds: [s.id], photoPolicy,
+      removeBackground: async original => ({ original, display, processing: 'background-removed' }) })
+    const cleaned = await retry(cmd('retry-cutout', 'wardrobe_remove_background'), active())
+    const added = await retry(cmd('save-cutout', 'wardrobe_add_from_image', cleaned.image!.id), active())
+    assert.equal(added.ok, true)
+    const garment = (await s.repository.list())[0]
+    assert.equal(added.receipt?.garmentId, garment.id)
+    assert.equal(await garment.photo.display.text(), 'transparent PNG')
+    assert.equal(await garment.photo.original.text(), 'original photo')
+  } finally { await s.assets.close() }
+})
+
+void test('identical original bytes reuse the record and upgrade its photo after reupload', async () => {
+  const s = await setup()
+  try {
+    const first = createChatToolExecutor({ ...s, allowedImageIds: [s.id] })
+    const original = await first({ id: 'save-plain', name: 'wardrobe_add_from_image', arguments: { imageId: s.id } }, active())
+    const reupload = crypto.randomUUID()
+    const bytes = new Blob([await s.original.arrayBuffer()], { type: 'image/jpeg' })
+    await s.assets.put({ id: reupload, name: 'duplicate.jpg', createdAt: new Date().toISOString(), photo: { original: bytes, display: bytes, processing: 'original' } })
+    const second = createChatToolExecutor({ ...s, allowedImageIds: [reupload],
+      photoPolicy: { requiresCutout: true, allowAdd: true, targetIds: [reupload] },
+      removeBackground: async original => ({ original, display: new Blob(['clean PNG'], { type: 'image/png' }), processing: 'background-removed' }) })
+    const cleaned = await second({ id: 'clean-duplicate', name: 'wardrobe_remove_background', arguments: { imageId: reupload } }, active())
+    const duplicate = await second({ id: 'save-duplicate', name: 'wardrobe_add_from_image', arguments: { imageId: cleaned.image?.id } }, active())
+    assert.equal(duplicate.receipt?.garmentId, original.receipt?.garmentId)
+    assert.equal((await s.repository.list()).length, 1)
+    assert.equal((await s.repository.list())[0].photo.processing, 'background-removed')
+    assert.equal(s.inspections(), 1)
   } finally { await s.assets.close() }
 })

@@ -29,6 +29,8 @@ const stepStatus = { running: 'В работе', ok: 'Готово', limited: '�
 const seconds = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const answerElements = ['p', 'strong', 'em', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'blockquote', 'code', 'br']
 
+function comparableText(text: string) { return text.replace(/[*`]/g, '').replace(/\s+/g, ' ').trim() }
+
 const AssistantAnswer = memo(function AssistantAnswer({ text }: { text: string }) {
   return <div className="or-answer">
     <Markdown skipHtml allowedElements={answerElements} urlTransform={url => safeExternalUrl(url) ?? ''} components={{
@@ -153,7 +155,7 @@ export default function Conversation({
       <span className="or-chat-emblem"><Icon name="answer" size={19}/></span>
       <div>
         <h2 id="or-chat-title" ref={title} tabIndex={-1}>Агент Graphite</h2>
-        <p>{section ? domainNames[section] : 'Все разделы'}</p>
+        <p>{showPhotoControl ? 'Стилист гардероба' : section ? domainNames[section] : 'Все разделы'}</p>
       </div>
       <button type="button" className="or-icon-button" aria-label="Новый разговор" title="Новый разговор"
         disabled={!!pending || preparing || (!turns.length && !input && !photos.length)} onClick={() => {
@@ -173,6 +175,7 @@ export default function Conversation({
         const wardrobeReply = turn.wardrobe ?? turn.reply?.stylistReply
         const actions = wardrobeReply?.actions ?? turn.reply?.stylistProducts
         const answer = turn.reply?.answer ?? (turn.wardrobe?.text ? wardrobeDisplayText(turn.wardrobe.text) : turn.legacyAnswer)
+        const answerText = comparableText(answer ?? '')
         return <article className="or-turn" key={turn.id} aria-label={'Вопрос: ' + turn.question}>
           <div className="or-question"><span className="or-sr-only">Вы</span><p>{turn.question}</p>
             {!!turn.attachments?.length && <div className="or-message-photos">{turn.attachments.map(photo => <ChatPhoto key={photo.id} id={photo.id} alt={photo.name}/>)}</div>}
@@ -181,12 +184,19 @@ export default function Conversation({
             <span className="or-meta">Graphite</span>
             {active && <div className="or-typing"><span aria-hidden="true"><i/><i/><i/></span>{pending.status ?? (lastStep ? `${stepDomain(lastStep)} · ${stepStatus[lastStep.status]}` : 'Готовлю ответ…')}</div>}
             {answer && <AssistantAnswer text={answer}/>}
-            {turn.receipts?.map(receipt => <div className="or-tool-receipt" key={receipt.id}>
-              <p>{receipt.summary}</p>
-              {receipt.imageId && receipt.tool === 'wardrobe_remove_background' && <ChatPhoto id={receipt.imageId} alt="Фото без фона"/>}
-              {receipt.garmentId && <button className="or-link" type="button"
-                onClick={() => onOpenSection({ domain: 'wardrobe', wardrobe: { itemId: receipt.garmentId! } })}>Открыть вещь<Icon name="arrow" size={14}/></button>}
-            </div>)}
+            {turn.receipts?.map(receipt => {
+              const summary = wardrobeDisplayText(receipt.summary)
+              const showSummary = !answerText.includes(comparableText(summary))
+              const photoId = receipt.tool === 'wardrobe_remove_background' ? receipt.imageId : undefined
+              const { garmentId } = receipt
+              if (!showSummary && !photoId && !garmentId) return null
+              return <div className="or-tool-receipt" key={receipt.id}>
+                {showSummary && <p>{summary}</p>}
+                {photoId && <ChatPhoto id={photoId} alt="Фото без фона"/>}
+                {garmentId && <button className="or-link" type="button"
+                  onClick={() => onOpenSection({ domain: 'wardrobe', wardrobe: { itemId: garmentId } })}>Открыть вещь<Icon name="arrow" size={14}/></button>}
+              </div>
+            })}
             {!!actions?.length && <WardrobeCards actions={actions} results={turn.actionResults} onApplied={recordWardrobeAction} onOpenSection={onOpenSection}/>}
             {!!wardrobeReply?.sources.length && <Sources sources={wardrobeReply.sources}/>}
             {turn.wardrobe?.warnings.map((warning, i) => <p className="or-note" key={i}>{warning}</p>)}

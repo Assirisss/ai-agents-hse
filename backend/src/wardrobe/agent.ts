@@ -12,6 +12,7 @@ import { ModelError } from '../llm/errors.js'
 import { publicTrendTopic, type ProductFinder } from '../research/products.js'
 import { matchesText, searchGarments, words } from './search.js'
 import { clothingShopping, colorNames, shoppingCompanions, shoppingDiscussion, shoppingPrice, type ClothingShopping } from './shopping.js'
+import { wardrobePhotoPolicy } from './photo-policy.js'
 
 export class WardrobeAgentError extends Error {
   constructor(message: string, public readonly statusCode = 400) { super(message) }
@@ -300,6 +301,7 @@ export class WardrobeAgentService {
     const stats = wearStatistics(snapshot, request.today)
     const statMap = new Map(stats.garments.map(item => [item.id, item]))
     const catalog = new Map(snapshot.garments.map(item => [item.id, item]))
+    const photoPolicy = clientExecute ? wardrobePhotoPolicy(request, id => catalog.has(id)) : undefined
     let searchedProducts = false
     const imageIds = new Set(request.attachments?.map(image => image.id))
     let trendCalls = 0
@@ -331,9 +333,17 @@ export class WardrobeAgentService {
         if (!clientExecute) throw new Error('Этот инструмент доступен в потоковом чате платформы.')
         const toolName = name as keyof typeof clientToolSchemas
         const parsed = clientToolSchemas[toolName].parse(args)
+        photoPolicy?.authorize(toolName, parsed)
         const id = createHash('sha256').update(turnId + name + JSON.stringify(parsed)).digest('hex')
         if (toolResults.has(id)) return toolResults.get(id)
-        const result = clientToolResultSchema.parse(await within(clientExecute({ id, name: toolName, arguments: parsed }, signal), signal))
+        let result: WardrobeClientResult
+        try {
+          result = clientToolResultSchema.parse(await within(clientExecute({ id, name: toolName, arguments: parsed }, signal), signal))
+        } catch (error) {
+          photoPolicy?.track(toolName, parsed)
+          throw error
+        }
+        result = photoPolicy?.track(toolName, parsed, result) ?? result
         if (result.ok && result.image) imageIds.add(result.image.id)
         if (result.ok) toolResults.set(id, result)
         if (result.garment && result.ok) {
@@ -539,6 +549,11 @@ export class WardrobeAgentService {
     if (!finish) {
       status = 'limited'
       finish = { text: completedWrites.length ? completedWrites.join('\n') + '\nОтвет стилиста не завершён, но эти действия выполнены.' : actions.length ? 'Успел подготовить варианты ниже. Проверьте их перед сохранением. Полный ответ не завершён — можно уточнить запрос.' : warnings.at(-1) ?? 'Не удалось завершить ответ стилиста. Попробуйте ещё раз или уточните запрос.', sourceIds: [] }
+    }
+    const photoOutcome = photoPolicy?.outcome(completedWrites)
+    if (photoOutcome) {
+      finish.text = photoOutcome.text
+      if (!photoOutcome.completed) status = 'limited'
     }
     if (visionFailures.size) {
       status = 'limited'

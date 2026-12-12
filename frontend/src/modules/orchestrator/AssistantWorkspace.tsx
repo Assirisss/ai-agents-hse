@@ -194,11 +194,11 @@ export default function AssistantWorkspace({ active, onSelect, onOpenSection, ch
         {children}
       </main>
     </AssistantContext.Provider>
-    <button ref={launcher} className="or-chat-launcher" type="button" aria-label="Агент Graphite"
+    <button ref={launcher} className="or-chat-launcher" type="button" aria-label={showPhotoControl ? 'Агент Graphite — стилист гардероба' : 'Агент Graphite'}
       aria-describedby="or-chat-launcher-status" aria-expanded={open} aria-controls="or-chat" aria-haspopup="dialog"
       aria-keyshortcuts="Control+K Meta+K" onClick={event => open ? closeAssistant() : openAssistant(event.currentTarget)}>
       <Icon name={open ? 'close' : 'answer'} size={22}/>
-      <span>Чат</span>
+      <span>{showPhotoControl ? 'Стилист' : 'Чат'}</span>
       {chat.pending && <i className="or-chat-launcher-dot" aria-hidden="true"/>}
     </button>
     <span className="or-sr-only" id="or-chat-launcher-status">

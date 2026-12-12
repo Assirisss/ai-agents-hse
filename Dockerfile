@@ -6,6 +6,7 @@ RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci
 COPY shared/ /app/shared/
 COPY backend/tsconfig.json ./
 COPY backend/src/ ./src/
+COPY backend/models/ ./models/
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim AS backend

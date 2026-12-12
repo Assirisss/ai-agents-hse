@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { request as http } from 'node:http'
 import { request as https } from 'node:https'
-import { load } from 'cheerio'
+import { load, type CheerioAPI } from 'cheerio'
 import type { z } from 'zod'
 import sharp from 'sharp'
 import type { AgentGarment, WardrobeCategory, WardrobeProduct, WardrobeSource } from '../../../shared/wardrobe-agent.js'
@@ -85,8 +85,8 @@ function objects(value: unknown): Fields[] {
 const text = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 const hasType = (node: Fields, type: string) => [node['@type']].flat().some(value => typeof value === 'string' && value.split('/').pop() === type)
 
-export function extractProduct(html: string, pageUrl: string, allowMissingImage = false) {
-  const $ = load(html)
+export function extractProduct(html: string | CheerioAPI, pageUrl: string, allowMissingImage = false) {
+  const $ = typeof html === 'string' ? load(html) : html
   const meta = (key: string) => text($(`meta[property="${key}"], meta[name="${key}"]`).first().attr('content'))
   const nodes: Fields[] = []
   for (const el of $('script[type="application/ld+json"]').toArray()) {
@@ -122,7 +122,7 @@ export function extractProduct(html: string, pageUrl: string, allowMissingImage 
   const expires = Date.parse(text(offer?.priceValidUntil) || prop('priceValidUntil'))
   const validPrice = /^\d+(?:\.\d+)?$/.test(price) && /^[A-Z]{3}$/.test(currency) && Number(price) > 0 && Number(price) <= 999999999 &&
     !(Number.isFinite(expires) && expires + 86400_000 < Date.now())
-  const color = text(product?.color) || prop('color') || meta('product:color')
+  const color = text(product?.color) || prop('color') || meta('product:color') || description.match(/(?:цвет|colou?r)\s*:\s*([\p{L} ]{2,60})(?=[),;.!]|$)/iu)?.[1].trim() || ''
   return { name, imageUrl, url, description, color, offer: validPrice ? { amount: Number(price), currency } : undefined,
     ...(availability && { availability }) }
 }
@@ -167,8 +167,8 @@ const qualifiers = [
 ]
 
 /** Read only same-shop detail pages when the search engine returned a category listing. */
-function shopLinks(html: string, pageUrl: string, limit = 3) {
-  const $ = load(html)
+function shopLinks(html: string | CheerioAPI, pageUrl: string, limit = 3) {
+  const $ = typeof html === 'string' ? load(html) : html
   const anchors = $('a[data-product][href], a[itemprop="url"][href], a[href*="/product/"], a[href*="/products/"], a[href*="/product-"], a[href*="/p/"], a[href*="/catalog/"][href*=".html"], a[class*="product"][href]')
   const local = new Set<string>()
   for (const anchor of anchors.toArray()) {
@@ -241,18 +241,32 @@ export class ProductResearch implements ProductFinder {
     const requested = `${terms} купить цена${searchHint}${marketplace}`
     const excluded = new Set(query.excludeUrls.map(canonicalUrl))
     const visited = new Set<string>()
+    const discoveryDeadline = Date.now() + 28_000
     let checkedPages = 0
     const matchesRetailer = (url: URL) => !query.retailer || retailerHome(url.hostname) === query.retailer
-    const page = async (url: string) => {
+    const page = async (url: string, catalog: boolean, browseLinks: boolean) => {
       const address = canonicalUrl(url)
       if (!address || visited.has(address) || excluded.has(address) || !matchesRetailer(new URL(address))) return null
       visited.add(address)
       try {
-        const result = await this.reader.get(address, AbortSignal.any([signal, AbortSignal.timeout(7000)]))
+        const duration = Math.min(5000, Math.max(1, discoveryDeadline - Date.now()))
+        const result = await this.reader.get(address, AbortSignal.any([signal, AbortSignal.timeout(duration)]))
         if (!matchesRetailer(new URL(result.url))) return null
         checkedPages++
-        return result
+        const $ = load(result.text)
+        const product = catalog ? null : extractProduct($, result.url, true)
+        const links = !product && browseLinks ? [...shopLinks($, result.url, catalog ? 7 : 3)] : []
+        return { url: result.url, product, links }
       } catch { signal.throwIfAborted(); return null }
+    }
+    const scan = async (urls: string[], catalog = false, browseLinks = true) => {
+      const results: NonNullable<Awaited<ReturnType<typeof page>>>[] = []
+      // Limit live DOMs. Keep only extracted fields and short link lists between batches.
+      for (let i = 0; i < urls.length && Date.now() < discoveryDeadline; i += 2) {
+        const batch = await Promise.all(urls.slice(i, i + 2).map(url => page(url, catalog, browseLinks)))
+        for (const result of batch) if (result) results.push(result)
+      }
+      return results
     }
     const search = async () => {
       try { return (await this.web.search(requested, AbortSignal.any([signal, AbortSignal.timeout(15_000)]), undefined, { onWebUsage: onCost }))
@@ -260,16 +274,14 @@ export class ProductResearch implements ProductFinder {
       catch { signal.throwIfAborted(); return [] }
     }
     const catalogs = catalogUrls(query)
-    const [hits, catalogPages] = await Promise.all([search(), Promise.all(catalogs.map(page))])
-    const catalogDetails = catalogPages.flatMap(result => result ? [...shopLinks(result.text, result.url, 7)] : [])
-    const catalogCap = 20
-    const pages = await Promise.all([...catalogDetails.slice(0, catalogCap), ...hits].map(page))
-    const linked = pages.flatMap(result => result && !extractProduct(result.text, result.url, true) ? [...shopLinks(result.text, result.url)] : [])
-    const extraPages = await Promise.all([...new Set(linked)].filter(url => !visited.has(url)).slice(0, 8).map(page))
+    const [hits, catalogPages] = await Promise.all([search(), scan(catalogs, true)])
+    const catalogDetails = catalogPages.flatMap(result => result.links)
+    const pages = await scan([...hits, ...catalogDetails.slice(0, 20)])
+    const linked = pages.flatMap(result => result.links)
+    const extraPages = await scan([...new Set(linked)].filter(url => !visited.has(url)).slice(0, 8), false, false)
     const checkedAt = new Date().toISOString()
     const found = [...pages, ...extraPages].flatMap(result => {
-      if (!result) return []
-      const product = extractProduct(result.text, result.url, true)
+      const { product } = result
       const url = canonicalUrl(result.url)
       if (!product || !url || excluded.has(url) || !matchesType.test(product.name) || unavailableOffer.test(product.availability ?? '')) return []
       const description = `${product.name} ${product.description} ${new URL(url).pathname}`
@@ -284,25 +296,35 @@ export class ProductResearch implements ProductFinder {
     const byPrice = (a: typeof found[number], b: typeof found[number]) => (a.minorPrice ?? Infinity) - (b.minorPrice ?? Infinity)
     const choices = found.sort((a, b) => Number(!a.product.offer) - Number(!b.product.offer) || (query.preferLowerPrice ? byPrice(a, b) || b.score - a.score : b.score - a.score || byPrice(a, b)))
       .filter(item => !seen.has(item.url) && seen.add(item.url)).slice(0, 3)
-    const items = await Promise.all(choices.map(async ({ product, url, minorPrice, reason }) => {
+    const items: WardrobeProduct[] = []
+    for (const { product, url, minorPrice, reason } of choices) {
       const shop = retailerHome(new URL(url).hostname)
       const offer = product.offer
       const currency = offer?.currency
       const supported = currency === 'RUB' || currency === 'EUR' || currency === 'USD'
       const source: WardrobeSource = { id: 'offer-' + createHash('sha256').update(url).digest('hex').slice(0, 16), title: product.name, url,
         publishedAt: null, checkedAt, sourceName: shop, read: true, excerpt: offer ? shoppingPrice(offer.amount, offer.currency) : 'Цена на странице не подтверждена.' }
+      const styling = product.color ? [reason, `Цвет в карточке магазина — ${product.color.slice(0, 60)}.`].join(' ') : reason
       const draft: WardrobeProduct['draft'] = { name: product.name, category, priceMinor: supported ? minorPrice : null,
-        currency: supported ? currency : 'RUB', ...(!supported && offer ? { originalOffer: offer } : {}), priority: 'normal', url, notes: reason }
+        currency: supported ? currency : 'RUB', ...(!supported && offer ? { originalOffer: offer } : {}), priority: 'normal', url, notes: styling }
       const id = 'product-' + randomUUID()
-      const card: WardrobeProduct = { id, kind: 'product', draft, shop, offer, reason, source }
-      const image = product.imageUrl ? await this.download(product.imageUrl, AbortSignal.any([signal, AbortSignal.timeout(4500)])).catch(() => undefined) : undefined
+      const card: WardrobeProduct = { id, kind: 'product', draft, shop, offer, reason: styling, source }
+      let image: ProductImage | undefined
+      if (product.imageUrl && Date.now() < discoveryDeadline + 8000) {
+        const photo = await this.download(product.imageUrl, AbortSignal.any([signal, AbortSignal.timeout(3500)])).catch(() => undefined)
+        if (photo) {
+          const bytes = await sharp(photo.bytes, { limitInputPixels: 10_000_000 }).resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 82 }).toBuffer().catch(() => undefined)
+          if (bytes) image = { bytes, type: 'image/webp' }
+        }
+      }
       signal.throwIfAborted()
       try {
         const stored = image ? { ...card, imageId: id } : card
         this.attachments.save(stored, image)
-        return stored
-      } catch { return card }
-    }))
+        items.push(stored)
+      } catch { items.push(card) }
+    }
     return { items, checkedPages }
   }
 

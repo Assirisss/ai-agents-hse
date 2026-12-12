@@ -3,6 +3,7 @@ import { askLimits, conversationContext, completedInsightAction } from '../../..
 import type { OrchestratorAskRequest, OrchestratorReply } from '../../../../shared/orchestrator'
 import type { WardrobeAgentReply, WardrobeChatMessage } from '../../../../shared/wardrobe-agent'
 import type { WardrobeToolReceipt } from '../../../../shared/wardrobe-tools'
+import { wardrobePhotoIntent } from '../../../../shared/wardrobe-photo-intent.mjs'
 import { workspaceProfile } from '../../lib/profile'
 import { readChat } from '../wardrobe/agentClient'
 import type { PendingChatPhoto } from '../wardrobe/chatPhotos'
@@ -128,10 +129,12 @@ export function useConversation() {
     }
     try {
       const recentPhoto = turns.slice(-6).some(turn => turn.attachments?.length)
-      const mentionsPhoto = /(?:(?:эт[а-яё]{1,3}|прикрепл[её]нн[а-яё]+|предыдущ[а-яё]+|последн[а-яё]+) (?:фото|сним|изображен)|убери фон)/i.test(question)
+      const photoIntent = wardrobePhotoIntent(question)
+      const mentionsPhoto = /(?:эт[а-яё]{1,3}|прикрепл[её]нн[а-яё]+|предыдущ[а-яё]+|последн[а-яё]+) (?:фото|сним|изображен)/i.test(question) || photoIntent.removing
       const previous = turns.at(-1)
       const shortPhotoResponse = /^(?:да|давай|добавь|сохрани|повтори|замени|обнови)(?: (?:е[её]|его|это|вещь|в гардероб|вещь в гардероб))?[.!]?$/i
-      const photoFollowUp = section === 'wardrobe' && (previous?.attachments?.length || previous?.wardrobe) && shortPhotoResponse.test(question)
+      const photoFollowUp = section === 'wardrobe' && (previous?.attachments?.length || previous?.wardrobe) &&
+        (shortPhotoResponse.test(question) || photoIntent.retry || photoIntent.original)
       if (profile === 'default' && (photos.length || recentPhoto && (mentionsPhoto || photoFollowUp))) {
         const receipts: WardrobeToolReceipt[] = []
         const wardrobe = await askWardrobePhoto({

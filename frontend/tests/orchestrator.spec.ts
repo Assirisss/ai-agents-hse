@@ -237,8 +237,10 @@ test('floating wardrobe chat uses one turn for search, links, wishlist and cross
   const launchBounds = (await launcher.boundingBox())!
   expect(1440 - launchBounds.x - launchBounds.width).toBeLessThan(32)
   expect(900 - launchBounds.y - launchBounds.height).toBeLessThan(32)
-  await launcher.click()
+  const stylistButton = page.getByRole('button', { name: 'Спросить стилиста' })
+  await stylistButton.click()
   const chat = page.getByRole('dialog', { name: assistantName })
+  await expect(chat.getByText('Стилист гардероба', { exact: true })).toBeVisible()
   const panel = (await chat.boundingBox())!
   expect(panel.y + panel.height).toBeLessThan(launchBounds.y)
   const input = chat.getByRole('textbox', { name: 'Сообщение Graphite' })
@@ -250,6 +252,9 @@ test('floating wardrobe chat uses one turn for search, links, wishlist and cross
   await expect(chat.getByText('Добавлено в «Хочу купить»')).toBeVisible()
   expect(saved).toHaveLength(1)
   expect(requests).toHaveLength(1)
+  await chat.getByRole('button', { name: 'Закрыть разговор' }).click()
+  await expect(stylistButton).toBeFocused()
+  await launcher.click()
   await expect(chat.getByText('Найди летнюю рубашку', { exact: true })).toHaveCount(1)
   await page.getByRole('navigation', { name: 'Разделы Graphite' }).getByRole('button', { name: 'Исследование' }).click()
   await expect(chat.getByText('Исследование', { exact: true })).toBeVisible()
@@ -307,6 +312,73 @@ test('photo attachments use browser wardrobe tools inside the same conversation'
   await input.press('Enter')
   await expect(chat.getByText('Проверил календарь.')).toBeVisible()
   expect(followup?.history?.at(-1)).toEqual({ role: 'assistant', content: 'На фото льняная рубашка.' })
+})
+
+test('an unavailable cutout cannot save the original or leave a misleading success in the chat', async ({ page }) => {
+  const toolResults: { result: { ok: boolean; code?: string } }[] = []
+  let writes = 0
+  let inspections = 0
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/wardrobe/data/actions') { writes++; return route.fulfill({ json: { message: 'Вещь добавлена.' } }) }
+    if (path.startsWith('/api/wardrobe/data/')) return route.fulfill({ json: [] })
+    if (path === '/api/wardrobe/agent/capabilities') return route.fulfill({ json: { configured: true, provider: 'polza', tools: [] } })
+    if (path === '/api/wardrobe/photos/remove-background') return route.fulfill({ status: 503, json: { error: 'Обработчик недоступен' } })
+    if (path === '/api/wardrobe/agent/photos/inspect') { inspections++; return route.fulfill({ status: 500, json: {} }) }
+    if (path.startsWith('/api/wardrobe/agent/tool-results/')) {
+      toolResults.push(request.postDataJSON())
+      return route.fulfill({ json: { saved: true } })
+    }
+    if (path === '/api/wardrobe/agent/chat/stream') {
+      const payload: WardrobeChatRequest = request.postDataJSON()
+      const imageId = payload.currentImageIds?.[0]
+      return route.fulfill({ contentType: 'application/x-ndjson', body: [
+        { type: 'tool_request', token: 'clean', call: { id: 'clean', name: 'wardrobe_remove_background', arguments: { imageId } } },
+        { type: 'tool_request', token: 'add', call: { id: 'add', name: 'wardrobe_add_from_image', arguments: { imageId } } },
+        { type: 'result', reply: { text: 'Вещь добавлена.', status: 'completed', provider: 'polza', actions: [], sources: [], trace: [], warnings: [] } },
+      ].map(event => JSON.stringify(event)).join('\n') + '\n' })
+    }
+    return route.fulfill({ status: 404, json: {} })
+  })
+  await page.goto('/?section=wardrobe')
+  await page.getByRole('button', { name: 'Спросить стилиста' }).click()
+  const chat = page.getByRole('dialog', { name: assistantName })
+  const png = await page.evaluate(() => document.createElement('canvas').toDataURL())
+  await chat.locator('input[type="file"]').setInputFiles({ name: 'jacket.png', mimeType: 'image/png', buffer: Buffer.from(png.split(',')[1], 'base64') })
+  await expect(chat.getByRole('img', { name: 'jacket.png' })).toBeVisible()
+  await chat.getByRole('textbox', { name: 'Сообщение Graphite' }).fill('Убери фон и добавь')
+  await chat.getByRole('button', { name: 'Отправить вопрос' }).click()
+  await expect(chat.getByText(/Вещь не добавлена, фото осталось в чате/)).toBeVisible()
+  await expect(chat.getByText('Вещь добавлена.', { exact: true })).toHaveCount(0)
+  expect(toolResults.map(({ result }) => [result.ok, result.code])).toEqual([[false, 'cutout_unavailable'], [false, 'cutout_unavailable']])
+  expect(writes).toBe(0)
+  expect(inspections).toBe(0)
+})
+
+test('wardrobe receipts keep the garment link without repeating the chat answer', async ({ page }) => {
+  const cutout = 'Фон удалён. Фото без фона готово.'
+  const added = 'Вещь «Футболка» добавлена с фото без фона.'
+  const receiptOnly = 'Фото вещи проверено.'
+  await page.addInitScript(({ cutout, added, receiptOnly }) => {
+    sessionStorage.setItem('orchestrator.chat.v1.default', JSON.stringify([{
+      id: 1, question: 'Убери фон и добавь',
+      wardrobe: { text: cutout + '\n\n**' + added + '**', status: 'completed', actions: [], sources: [], warnings: [] },
+      receipts: [
+        { id: 'cutout', tool: 'wardrobe_remove_background', summary: cutout },
+        { id: 'add', tool: 'wardrobe_add_from_image', summary: added, garmentId: 'shirt' },
+        { id: 'check', tool: 'wardrobe_inspect_image', summary: receiptOnly },
+      ],
+    }]))
+  }, { cutout, added, receiptOnly })
+  await page.route('**/api/**', route => route.fulfill({ status: 404, json: {} }))
+  await page.goto('/?section=wardrobe')
+  await page.getByRole('button', { name: 'Спросить стилиста' }).click()
+  const chat = page.getByRole('dialog', { name: assistantName })
+  await expect(chat.getByText(cutout, { exact: true })).toHaveCount(1)
+  await expect(chat.getByText(added, { exact: true })).toHaveCount(1)
+  await expect(chat.getByText(receiptOnly, { exact: true })).toBeVisible()
+  await expect(chat.getByRole('button', { name: 'Открыть вещь' })).toBeVisible()
 })
 
 for (const domain of ['planning', 'finance'] as const) {

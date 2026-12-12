@@ -30,6 +30,57 @@ function scripted(steps: ToolCall[][], inspect?: (messages: AgentMessage[]) => v
 }
 const outfit: ToolCall = { name: 'wardrobe_prepare_outfit', arguments: { name: 'Для прогулки', notes: '', garmentIds: ['shirt', 'jeans', 'shoes'], reason: 'Светлая рубашка и кеды объединяют сочетание.' } }
 
+void test('a failed cutout never opens a path to save the original or another attachment', async () => {
+  const request: WardrobeChatRequest = { ...fixture(), message: 'Убери фон и добавь куртку', currentImageIds: ['new-raw'],
+    attachments: [{ id: 'new-raw', name: 'Куртка', processing: 'original' }, {
+      id: 'unrelated-cutout', name: 'Другое фото', processing: 'background-removed', sourceImageId: 'another-original',
+    }],
+  }
+  const raw = { name: 'wardrobe_add_from_image', arguments: { imageId: 'new-raw' } }
+  const remove = { name: 'wardrobe_remove_background', arguments: { imageId: 'new-raw' } }
+  const previousPhoto = { name: 'wardrobe_add_from_image', arguments: { imageId: 'unrelated-cutout' } }
+  const finished = { name: 'wardrobe_finish', arguments: { text: 'Успешно сохранил куртку.', sourceIds: [] } }
+  const executor: string[] = []
+  const service = new WardrobeAgentService(scripted([[raw], [remove], [raw, previousPhoto, remove], [finished]]))
+  const result = await service.chat(request, undefined, undefined, async call => {
+    executor.push(call.name)
+    return { ok: false, code: 'cutout_unavailable', error: 'Обработчик недоступен' }
+  })
+  assert.deepEqual(executor, ['wardrobe_remove_background'])
+  assert.equal(result.status, 'limited')
+  assert.match(result.text, /Не удалось удалить фон.*Новая запись[^.]+не создана/s)
+  assert.match(result.text, /сохрани оригинал/)
+  assert.doesNotMatch(result.text, /Успешно сохранил/)
+
+  const mislabeled = new WardrobeAgentService(scripted([[remove], [raw], [finished]]))
+  const badResult = await mislabeled.chat(request, undefined, undefined, async call => {
+    assert.equal(call.name, remove.name)
+    return { ok: true, image: { id: 'new-raw', name: 'Куртка', processing: 'background-removed' } }
+  })
+  assert.equal(badResult.status, 'limited')
+  assert.deepEqual(badResult.trace.slice(0, 2).map(step => step.status), ['error', 'error'])
+})
+
+void test('photo inspection cannot save, and a later explicit original save can use the same photo', async () => {
+  const original = { id: 'pending-jacket', name: 'Куртка', processing: 'original' as const }
+  const history = [{ role: 'user' as const, content: 'Убери фон и добавь куртку\nИзображения: ' + JSON.stringify([original]) }]
+  const request = { ...fixture(), history, attachments: [original], currentImageIds: [] }
+  const tool = { name: 'wardrobe_add_from_image', arguments: { imageId: original.id } }
+  let saves = 0
+  const execute = async (call: { id: string; name: string }) => {
+    assert.equal(call.name, tool.name)
+    saves++
+    return { ok: true, receipt: { id: call.id, tool: call.name, garmentId: 'existing-jacket', summary: 'Вещь добавлена.' } }
+  }
+  const read = await new WardrobeAgentService(scripted([[tool], [finish]])).chat({ ...request, message: 'Что на этом фото?' }, undefined, undefined, execute)
+  assert.equal(read.trace[0].status, 'error')
+  const retry = await new WardrobeAgentService(scripted([[tool], [finish]])).chat({ ...request, message: 'Повтори добавление' }, undefined, undefined, execute)
+  assert.equal(retry.trace[0].status, 'error')
+  const save = await new WardrobeAgentService(scripted([[tool], [finish]])).chat({ ...request, message: 'Сохрани оригинал' }, undefined, undefined, execute)
+  assert.equal(save.trace[0].status, 'ok')
+  assert.equal(saves, 1)
+})
+
 void test('wardrobe agent retrieves real clothes, prepares an outfit and feeds tool results back without mutating its snapshot', async () => {
   const request = fixture()
   const before = JSON.stringify(request)

@@ -134,6 +134,7 @@ export class WardrobeStore {
       CREATE UNIQUE INDEX IF NOT EXISTS garments_by_source ON garments(source_kind, source_id) WHERE source_kind IS NOT NULL;
       CREATE TABLE IF NOT EXISTS garment_photos (garment_id TEXT PRIMARY KEY REFERENCES garments(id) ON DELETE CASCADE,
         processing TEXT NOT NULL, display BLOB NOT NULL, display_type TEXT NOT NULL, original BLOB NOT NULL, original_type TEXT NOT NULL, version TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS garment_photos_by_original_size ON garment_photos(length(original));
       CREATE TABLE IF NOT EXISTS outfits (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS wear_events (id TEXT PRIMARY KEY, date TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS wear_events_by_date ON wear_events(date);
@@ -142,7 +143,8 @@ export class WardrobeStore {
         processing TEXT NOT NULL, display BLOB NOT NULL, display_type TEXT NOT NULL, original BLOB NOT NULL, original_type TEXT NOT NULL, version TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS stylist_products (id TEXT PRIMARY KEY, data TEXT NOT NULL, bytes BLOB NOT NULL, type TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS plans (date TEXT PRIMARY KEY, outfit_id TEXT NOT NULL REFERENCES outfits(id) ON DELETE CASCADE, created_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS agent_actions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, applied_at TEXT NOT NULL);`)
+      CREATE TABLE IF NOT EXISTS agent_actions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, applied_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS agent_action_garments (action_id TEXT PRIMARY KEY REFERENCES agent_actions(id) ON DELETE CASCADE, garment_id TEXT NOT NULL);`)
   }
 
   close() { this.db.close() }
@@ -293,10 +295,20 @@ export class WardrobeStore {
   }
 
   /* Stylist cards: idempotent by action id, all-or-nothing. */
-  applyAction(action: WardrobeActionRecord, photo?: Photo): string {
+  applyAction(action: WardrobeActionRecord, photo?: Photo): { message: string; recordId?: string } {
     return this.transaction(() => {
-      if (this.db.prepare('SELECT 1 FROM agent_actions WHERE id=?').get(action.id)) return 'Это действие уже выполнено. Повторная запись не создана.'
+      const previousAction = this.db.prepare(`
+        SELECT a.kind, g.garment_id FROM agent_actions a LEFT JOIN agent_action_garments g ON g.action_id=a.id WHERE a.id=?
+      `).get(action.id) as { kind: string; garment_id: string | null } | undefined
+      if (previousAction) {
+        const message = 'Это действие уже выполнено. Повторная запись не создана.'
+        if ('garment' in action && previousAction.kind === action.kind) {
+          return { message, recordId: previousAction.garment_id ?? action.garment.id }
+        }
+        return { message }
+      }
       let message: string
+      let recordId: string | undefined
       if (action.kind === 'outfit') {
         this.writeOutfit(action.outfit, true)
         message = `Образ «${action.outfit.name}» сохранён.`
@@ -307,21 +319,42 @@ export class WardrobeStore {
         if (photo) this.writePhoto('wishlist', item.id, photo)
         message = `«${item.name}» добавлено в желания.`
       } else if (action.kind === 'garment') {
-        if (this.garment(action.garment.id)) throw new WardrobeDataError('Вещь с таким идентификатором уже существует.', 409)
         if (!photo) throw new WardrobeDataError('Сначала добавьте фотографию вещи.')
-        this.writeGarment(action.garment, photo)
-        message = `Вещь «${action.garment.name}» добавлена.`
+        // Compare original bytes, including photos stored before this check existed.
+        const duplicate = this.db.prepare(`
+          SELECT g.data, p.processing FROM garment_photos p JOIN garments g ON g.id=p.garment_id
+          WHERE length(p.original)=? AND p.original_type=? AND p.original=?
+          ORDER BY (p.processing='background-removed') DESC, g.created_at, g.id LIMIT 1
+        `).get(photo.original.length, photo.originalType, photo.original) as (Json & { processing: Photo['processing'] }) | undefined
+        if (duplicate) {
+          const existing = JSON.parse(duplicate.data) as StoredGarment
+          recordId = existing.id
+          if (photo.processing === 'background-removed' && duplicate.processing === 'original') {
+            const updatedAt = new Date(Math.max(Date.parse(this.now()), Date.parse(existing.updatedAt) + 1)).toISOString()
+            this.writeGarment({ ...existing, updatedAt }, photo)
+            message = `Вещь «${existing.name}» уже в гардеробе. Фон удалён, фото этой вещи обновлено.`
+          } else {
+            message = `Вещь «${existing.name}» уже в гардеробе. Повторная запись не создана.`
+          }
+        } else {
+          if (this.garment(action.garment.id)) throw new WardrobeDataError('Вещь с таким идентификатором уже существует.', 409)
+          this.writeGarment(action.garment, photo)
+          recordId = action.garment.id
+          message = `Вещь «${action.garment.name}» добавлена${photo.processing === 'background-removed' ? ' с фото без фона' : ''}.`
+        }
       } else if (action.kind === 'update') {
         const previous = this.garment(action.garment.id)
         if (!previous || previous.updatedAt !== action.expectedUpdatedAt) throw new WardrobeDataError('Вещь изменилась или удалена после ответа стилиста. Попросите обновить предложение.', 409)
         this.writeGarment({ ...action.garment, createdAt: previous.createdAt, source: previous.source }, photo)
+        recordId = previous.id
         message = `Данные вещи «${action.garment.name}» обновлены.`
       } else {
         const { existed } = this.writeWear(action.outfitId, action.date, action.expectedUpdatedAt)
         message = existed ? 'Это сочетание уже отмечено на выбранную дату.' : `Выход ${action.date} отмечен.`
       }
       this.db.prepare('INSERT INTO agent_actions(id, kind, applied_at) VALUES(?,?,?)').run(action.id, action.kind, this.now())
-      return message
+      if (recordId) this.db.prepare('INSERT INTO agent_action_garments(action_id, garment_id) VALUES(?,?)').run(action.id, recordId)
+      return recordId ? { message, recordId } : { message }
     })
   }
 

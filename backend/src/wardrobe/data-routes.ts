@@ -115,7 +115,7 @@ export function registerWardrobeDataRoutes(app: FastifyInstance, store: Wardrobe
     try {
       const action = actionSchema.parse(request.body)
       const upload = 'photo' in action ? action.photo : undefined
-      return { message: store.applyAction(action, upload ? await decodePhoto(upload) : undefined) }
+      return store.applyAction(action, upload ? await decodePhoto(upload) : undefined)
     } catch (error) { return fail(reply, error) }
   })
 

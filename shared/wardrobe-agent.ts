@@ -54,7 +54,7 @@ export type WardrobeChatRequest = {
   message: string; history: { role: 'user' | 'assistant'; content: string }[]
   snapshot: WardrobeSnapshot; today: string; allowTrends: boolean; trendTopic: string
   photoContext?: WardrobePhotoContext[]
-  attachments?: { id: string; name: string; processing: 'original' | 'background-removed' }[]
+  attachments?: { id: string; name: string; processing: 'original' | 'background-removed'; sourceImageId?: string }[]
   currentImageIds?: string[]
   turnId?: string
   /** Real weather and calendar of `today`, so the stylist can dress for the day. */
