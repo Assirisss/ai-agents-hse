@@ -155,7 +155,7 @@ test('spending ranking reaches the analysis agent and preserves category totals 
   assert.match(withoutModel.text, /Больше всего расходов в категории «Продукты»: 3\s000,00/)
 })
 
-test('the assistant locks the largest category to the current Moscow month before model tool calls', async t => {
+test('the assistant calculates the top category directly and locks the period for a detailed follow-up', async t => {
   const clock = () => new Date('2026-12-11T21:05:00Z')
   const store = new MemoryFinanceStore(), finance = new FinanceService(store, undefined, undefined, { now: clock })
   const data = snapshot()
@@ -175,17 +175,25 @@ test('the assistant locks the largest category to the current Moscow month befor
   const financeChat = new FinanceChatService(finance, planner, clock)
   const app = createApp(undefined, { now: clock, finance, financeChat })
   t.after(() => app.close())
-  const response = await app.inject({ method: 'POST', url: '/api/orchestrator/ask?profileId=review', payload: {
-    message: 'Какая категория расходов была самой большой в этом месяце?', section: 'finance', mode: 'auto',
-  } })
-  assert.equal(response.statusCode, 200)
-  const reply = response.json<OrchestratorReply>()
-  assert.match(reply.answer, /За 2026-12-01 — 2026-12-12/)
-  assert.match(reply.answer, /Больше всего расходов в категории «Дом»: 35\s000,00/)
-  assert.doesNotMatch(reply.answer, /2026-11|2026-12-13/)
-  assert.deepEqual(reply.financeEvidence?.[0]?.operationIds, ['december-home', 'december-food'])
-  assert.equal(reply.trace.usage?.modelCalls, 2)
-  assert.deepEqual(reply.drafts, [])
+  async function ask(message: string) {
+    const response = await app.inject({ method: 'POST', url: '/api/orchestrator/ask?profileId=review', payload: { message, section: 'finance', mode: 'auto' } })
+    assert.equal(response.statusCode, 200)
+    const reply = response.json<OrchestratorReply>()
+    assert.match(reply.answer, /За 2026-12-01 — 2026-12-12/)
+    assert.match(reply.answer, /Больше всего расходов в категории «Дом»: 35\s000,00/)
+    assert.doesNotMatch(reply.answer, /2026-11|2026-12-13/)
+    assert.deepEqual(reply.financeEvidence?.[0]?.operationIds, ['december-home', 'december-food'])
+    assert.deepEqual(reply.steps.map(step => [step.tool, step.status]), [['ask_finance', 'ok']])
+    assert.deepEqual(reply.drafts, [])
+    return reply
+  }
+  const message = 'Какая категория расходов была самой большой в этом месяце?'
+  const simple = await ask(message)
+  assert.equal(simple.trace.usage?.modelCalls, 0)
+  const natural = await ask('На какую категорию я потратил больше всего за этот месяц?')
+  assert.equal(natural.trace.usage?.modelCalls, 0)
+  const detailed = await ask(`${message} Покажи разбивку по категориям.`)
+  assert.equal(detailed.trace.usage?.modelCalls, 2)
 })
 
 test('scope resolution clarifies missing parameters and explicit new requests reset old filters', () => {

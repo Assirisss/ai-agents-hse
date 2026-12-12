@@ -4,7 +4,7 @@ import type { AgentMessage, ResearchPlanner } from '../trends/planner.js'
 import { compactContext } from '../trends/context.js'
 import { createFinanceTools, financeDraftSchema, type AgentFinancePort } from './tools.js'
 import { formatMoney as money } from './money.js'
-import { analysisIntent } from './analysis-intent.js'
+import { analysisIntent, asksTopExpenseCategory } from './analysis-intent.js'
 import { runAnalysisAgent } from './analysis-agent.js'
 import { analysisEvidence, renderAnalysis } from './analysis.js'
 import type { FinanceAnalysis } from '../../../shared/finance.js'
@@ -96,7 +96,10 @@ export async function runFinanceAgent(port: AgentFinancePort, text: string, opti
   const inputText = text.trim()
   if (!inputText || inputText.length > 12000) throw new Error('Введите сообщение от 1 до 12000 символов')
   const intent = analysisIntent(inputText)
-  if (intent) return runAnalysisAgent(port, inputText, { ...options, kind: intent })
+  if (intent) {
+    const planner = intent === 'breakdown' && asksTopExpenseCategory(inputText) ? undefined : options.planner
+    return runAnalysisAgent(port, inputText, { ...options, kind: intent, planner })
+  }
   if (!options.planner) return { outcome: 'error', text: 'Финансовая модель не настроена. Добавьте операцию через ручную форму; учёт и расчёты доступны.', steps: [] }
   const signal = AbortSignal.any([AbortSignal.timeout(60000), ...(options.signal ? [options.signal] : [])])
   const tools = createFinanceTools(port)

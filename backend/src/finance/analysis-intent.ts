@@ -20,6 +20,15 @@ export function analysisIntent(raw: string): FinanceAnalysisKind | undefined {
   return undefined
 }
 const normalize = (text: string) => text.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е')
+
+export function asksTopExpenseCategory(raw: string) {
+  const question = normalize(raw.trim()).replace(/^\/finance(?:@\w+)?\s+/u, '').replace(/\s+/gu, ' ').replace(/[.!?]+$/u, '').trimEnd()
+  const ranking = question.replace(/ (?:в (?:этом|текущем|прошлом|предыдущем) месяце|за (?:этот|текущий|прошлый|предыдущий) месяц)$/u, '')
+  return /^какая категория расходов (?:(?:была|оказалась) )?(?:самая (?:большая|крупная)|самой (?:большой|крупной)|крупнейшая|крупнейшей)$/u.test(ranking) ||
+    /^какая (?:самая (?:большая|крупная)|крупнейшая) категория расходов$/u.test(ranking) ||
+    /^на какую категорию(?: расходов)? (?:я )?потратил[аи]? больше всего$/u.test(ranking)
+}
+
 function matches<T extends Account | Category>(text: string, items: T[]) {
   const tokens = normalize(text).split(/[^\p{L}\p{N}]+/u)
   return items.filter(item => {
