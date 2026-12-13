@@ -38,6 +38,7 @@ const otherDestination = /(?:^|[^\p{L}])(?:добав|сохран|запи)\p{L
 const withoutBackground = /(?:^|[^\p{L}])без (?:заднего )?фона(?!\p{L})/iu
 const saveOriginal = /(?:добав|сохран|запи)[\p{L}]*\s+(?:(?:его|её|ее|это|фото|фотографию|вещь)\s+)?(?:оригинал|как есть|с фоном|без обработки)|(?:без удаления фона|оставь фон|не\s+(?:(?:нужно|надо)\s+)?(?:убир|убер|убрат|удал|вырез)[\p{L}]*\s+(?:задний\s+)?фон)/iu
 const retry = /^(?:повтори(?:ть)?(?: добавление| сохранение| обработку)?|(?:попробуй|давай)(?:\s+снова|\s+ещ[ёе] раз))(?:[.!?\s]|$)/iu
+const retryCutoutOnly = /^повтори(?:ть)?\s+(?:обработку|удаление\s+фона)(?!\p{L})/iu
 const questionOrCondition = /(?:^|[^\p{L}])(?:если|почему|зачем|как|стоит ли|можно ли|что будет|научи|объясни|расскажи)(?!\p{L})/iu
 const approvedAsIs = /(?:^|[^\p{L}])как есть(?!\p{L})/iu
 const removeNegated = /(?:^|[^\p{L}])не\s+(?:(?:нужно|надо)\s+)?(?:убир|убер|убрат|удал|вырез)[\p{L}]*\s+(?:задний\s+)?фон/iu
@@ -51,16 +52,20 @@ export function wardrobePhotoIntent(text: string) {
   const direct = !questionOrCondition.test(text.replace(approvedAsIs, ''))
   const target = commandDescription.exec(text)?.[1].trim()
   const wardrobeTarget = !target || wardrobeDestination.test(target) || commonTarget.test(target) || garmentTypes.some(([, , pattern]) => pattern.test(target))
-  const adding = direct && wardrobeTarget && save.test(text) && !saveNegated.test(text) && !otherDestination.test(text)
+  const forbidsAdd = direct && saveNegated.test(text)
+  const adding = direct && wardrobeTarget && save.test(text) && !forbidsAdd && !otherDestination.test(text)
   const original = direct && saveOriginal.test(text)
   const removing = direct && !original && !removeNegated.test(text) && (remove.test(text) || adding && withoutBackground.test(text))
-  return { adding, removing, original, retry: direct && retry.test(text.trim()), requiresCutout: adding && removing, explicit: direct && actionCommand.test(text) }
+  return {
+    adding, removing, original, forbidsAdd, retry: direct && retry.test(text.trim()), retryCutoutOnly: direct && retryCutoutOnly.test(text.trim()),
+    requiresCutout: adding && removing, explicit: direct && actionCommand.test(text),
+  }
 }
 
 /** A concrete garment in an add command or in a short answer to a photo clarification. */
 export function wardrobePhotoDetails(text: string): string | undefined {
   const clean = text.trim()
-  if (questionOrCondition.test(clean) || clean.includes('?') || /(?:^|[^\p{L}])(?:не|или)(?!\p{L})/iu.test(clean)) return
+  if (questionOrCondition.test(clean) || otherDestination.test(clean) || clean.includes('?') || /(?:^|[^\p{L}])(?:не|или)(?!\p{L})/iu.test(clean)) return
   const command = commandDescription.exec(clean)?.[1]
   const description = (command ?? clean.replace(/^(?:это\s+|названи[её]\s*[:—-]\s*)/iu, '')).trim().replace(/[.!]+$/u, '')
   if (!simpleDescription.test(description) || description.split(/\s+/u).length > 9) return

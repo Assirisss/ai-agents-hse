@@ -136,7 +136,7 @@ export function useConversation() {
       const photoContinuation = !photos.length && previous?.wardrobe?.photoContinuation &&
         (photoIntent.retry || section === 'wardrobe' && wardrobePhotoDetails(question)) ? previous.wardrobe.photoContinuation : undefined
       const photoFollowUp = (section === 'wardrobe' || photoIntent.retry) && (previous?.attachments?.length || previous?.wardrobe) &&
-        (shortPhotoResponse.test(question) || photoIntent.retry || photoIntent.original)
+        (shortPhotoResponse.test(question) || photoIntent.retry || photoIntent.original || photoIntent.forbidsAdd)
       if (profile === 'default' && (photos.length || photoContinuation || recentPhoto && (mentionsPhoto || photoFollowUp))) {
         const receipts: WardrobeToolReceipt[] = []
         const wardrobe = await askWardrobePhoto({

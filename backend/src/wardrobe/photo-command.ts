@@ -16,7 +16,7 @@ export function wardrobePhotoCommand(request: WardrobeChatRequest): PhotoCommand
   const previousPhoto = previousPhotoTurn(request.history)
   const previousText = previousPhoto.messages.findLast(message => {
     const intent = wardrobePhotoIntent(message)
-    return intent.explicit && (intent.adding || intent.removing) && !intent.retry
+    return intent.forbidsAdd || intent.explicit && (intent.adding || intent.removing) && !intent.retry
   })
   const previous = wardrobePhotoIntent(previousText ?? '')
   const attachments = request.attachments ?? []
@@ -31,10 +31,12 @@ export function wardrobePhotoCommand(request: WardrobeChatRequest): PhotoCommand
   const retrying = !fresh && current.retry && (previous.removing || previous.original && previous.adding)
   const intent = current.original && current.adding ? current : continuing || retrying ? previous : current
   if (!continuing && !retrying && !(current.explicit && (current.removing || current.original && current.adding))) return
+  const add = intent.adding && !current.retryCutoutOnly && !current.forbidsAdd
+  if (!intent.removing && !add) return
   // Choosing a catalog item or interpreting a reference across multiple photos requires a target from the user.
   if (!targets.length || targets.length > 1) return
   if (/(?:замени(?:ть)?|поменяй|смени|сменить|обнови)\s+(?:(?:это|старое|текущее)\s+)?(?:фото|фотографи[юя])/iu.test(request.message)) return
-  if (!fresh && /(?:фото|фотографи[июя]|сним[окка]+)\s+(?:моего|моей|моих|сохран[её]нн\p{L}*)|в\s+(?:мо[её]м\s+|сво[её]м\s+)?гардеробе/iu.test(request.message)) return
+  if (!fresh && /(?:фото|фотографи[июя]|сним(?:ок|ка|ке))\s+(?:моего|моей|моих|сохран[её]нн\p{L}*)|в\s+(?:мо[её]м\s+|сво[её]м\s+)?гардеробе/iu.test(request.message)) return
   const original = attachments.find(item => targets.includes(item.id))
   const existingCutout = attachments.find(item => item.processing === 'background-removed' && item.sourceImageId && targets.includes(item.sourceImageId))
   const image = continuing ? pending : intent.removing ? existingCutout ?? original : original
@@ -42,7 +44,7 @@ export function wardrobePhotoCommand(request: WardrobeChatRequest): PhotoCommand
   const description = details && !garmentTypes.some(([, , pattern]) => pattern.test(details)) && savedDescription
     ? `${details} ${savedDescription}`.slice(0, 100)
     : details ?? (continuing || retrying ? savedDescription : undefined)
-  return { image, remove: intent.removing, add: intent.adding, description }
+  return { image, remove: intent.removing, add, description }
 }
 
 function explicitFields(description?: string): Partial<WardrobeGarmentDraft> | undefined {
@@ -119,6 +121,6 @@ export async function runWardrobePhotoCommand(
     return reply(`${kept} ${question ?? 'Какую вещь на фото добавить?'}`, 'limited', continuation())
   }
   if (result.code === 'vision_invalid_image') return reply(`${kept} Не удалось прочитать фото для распознавания. Прикрепите его ещё раз.`, 'limited')
-  if (result.code?.startsWith('vision_') && result.code !== 'vision_invalid_image') return reply(`${kept} Распознавание сейчас недоступно. Напишите название и цвет вещи, например «белая футболка».`, 'limited', continuation())
+  if (result.code?.startsWith('vision_')) return reply(`${kept} Распознавание сейчас недоступно. Напишите название и цвет вещи, например «белая футболка».`, 'limited', continuation())
   return reply(`${kept} Вещь пока не добавлена. Напишите «Повтори добавление», чтобы продолжить.`, 'limited', continuation())
 }

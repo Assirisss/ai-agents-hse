@@ -20,7 +20,7 @@ export function wardrobePhotoPolicy(request: WardrobeChatRequest, hasGarment: (i
   const current = wardrobePhotoIntent(request.message)
   const previousPhoto = previousPhotoTurn(request.history)
   const previous = current.retry && !request.currentImageIds?.length ? previousPhoto.messages.map(wardrobePhotoIntent)
-    .findLast(intent => (intent.adding || intent.removing) && !intent.retry) : undefined
+    .findLast(intent => intent.forbidsAdd || (intent.adding || intent.removing) && !intent.retry) : undefined
   const intent = current.original || current.removing ? current : previous ?? current
   const attachments = new Map(request.attachments?.map(image => [image.id, image]))
   const targets = new Set(request.currentImageIds?.length ? request.currentImageIds : previousPhoto.ids)
@@ -52,7 +52,7 @@ export function wardrobePhotoPolicy(request: WardrobeChatRequest, hasGarment: (i
       return
     }
     if (tool === 'wardrobe_add_from_image') {
-      if (!intent.adding) throw new Error('Пользователь не просил сохранять вещь.')
+      if (!intent.adding || current.forbidsAdd || current.retryCutoutOnly) throw new Error('Пользователь не просил сохранять вещь.')
       if (!selected(imageId) || origin(imageId).startsWith('garment:')) throw new Error('Для добавления используй вложение текущего запроса.')
       if (intent.requiresCutout && !isCutout(imageId)) throw new Error('Сначала успешно удали фон, затем используй imageId результата. Исходник сохранять нельзя.')
       if (intent.original && isCutout(imageId)) throw new Error('Пользователь попросил сохранить исходную фотографию.')

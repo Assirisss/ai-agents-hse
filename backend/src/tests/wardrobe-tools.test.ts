@@ -315,7 +315,6 @@ void test('trend tool sends the public topic selected from chat to the existing 
 })
 
 void test('vision outage after background removal stays in chat; the next turn saves the cutout without repeating CV', async () => {
-  const { PhotoInspectionError } = await import('../../../frontend/src/modules/wardrobe/chatPhotos.js')
   const s = await setup()
   let cutoutId = ''
   let removals = 0

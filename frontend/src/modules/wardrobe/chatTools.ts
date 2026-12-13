@@ -8,6 +8,10 @@ import { loadPhoto } from './serverRepository'
 
 const metadata = ({ id, name, category, color, season, brand, notes, updatedAt }: Garment): AgentGarment => ({ id, name, category, color, season, brand, notes, updatedAt })
 const fields = ['name', 'category', 'color', 'season', 'brand', 'notes'] as const
+async function sha256(bytes: BufferSource) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
 function changes(value: unknown): Partial<WardrobeGarmentDraft> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Нужны поля карточки вещи.')
   if (Object.keys(value).some(key => !fields.includes(key as typeof fields[number]))) throw new Error('Неизвестное поле карточки.')
@@ -40,8 +44,7 @@ export function createChatToolExecutor(options: {
   function fingerprint(asset: ChatAsset) {
     const existing = fingerprints.get(asset.id)
     if (existing) return existing
-    const hash = asset.photo.original.arrayBuffer().then(buffer => crypto.subtle.digest('SHA-256', buffer))
-      .then(buffer => [...new Uint8Array(buffer)].map(byte => byte.toString(16).padStart(2, '0')).join(''))
+    const hash = asset.photo.original.arrayBuffer().then(sha256)
     fingerprints.set(asset.id, hash)
     return hash
   }
@@ -152,7 +155,7 @@ export function createChatToolExecutor(options: {
       if (mismatch) return mismatch
       const failed = backgroundFailures.get(hash)
       if (failed) return failed
-      const id = asset.photo.processing === 'background-removed' ? asset.id : `cutout-${hash}`
+      let id = asset.photo.processing === 'background-removed' ? asset.id : `cutout-${hash}`
       const previous = asset.photo.processing === 'background-removed' ? asset : await options.assets.get(id)
       try {
         if (!previous) {
@@ -161,6 +164,14 @@ export function createChatToolExecutor(options: {
           signal.throwIfAborted()
           await options.assets.put({ id, name: asset.name, createdAt: new Date().toISOString(), sourceImageId: asset.id,
             photo: { ...processed, original: asset.photo.original }, inspections: asset.inspections })
+        } else if (previous !== asset && previous.sourceImageId !== asset.id) {
+          // The same bytes can be attached to a new message. Keep each cutout linked to its own attachment.
+          id = `cutout-${await sha256(new TextEncoder().encode(`${asset.id}:${hash}`))}`
+          if (!await options.assets.get(id)) {
+            signal.throwIfAborted()
+            await options.assets.put({ ...previous, id, name: asset.name, sourceImageId: asset.id,
+              photo: { ...previous.photo, original: asset.photo.original } })
+          }
         }
       } catch (cause) {
         if (signal.aborted) throw cause

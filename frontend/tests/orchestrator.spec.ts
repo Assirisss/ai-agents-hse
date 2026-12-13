@@ -372,6 +372,7 @@ test('a photo can be retried after reload and saved with explicit details when r
   let original: Buffer
   let display: Buffer
   let cutoutId: string
+  let reattachedCutoutId: string
   let submissions = 0
   let inspections = 0
   function response(...events: WardrobeAgentEvent[]) {
@@ -424,8 +425,17 @@ test('a photo can be retried after reload and saved with explicit details when r
         { type: 'tool_request', token: 'inspect', call: { id: 'inspect', name: 'wardrobe_add_from_image', arguments: { imageId: cutoutId } } },
         result(detailsNeeded, 'limited', cutoutId),
       ))
+      if (messages.length === 3) {
+        const reattachedId = payload.currentImageIds![0]
+        reattachedCutoutId = 'cutout-' + createHash('sha256').update(reattachedId + ':' + cutoutId.slice('cutout-'.length)).digest('hex')
+        return route.fulfill(response(
+          { type: 'tool_request', token: 'cached', call: { id: 'cached', name: 'wardrobe_remove_background', arguments: { imageId: reattachedId } } },
+          { type: 'tool_request', token: 'inspect-copy', call: { id: 'inspect-copy', name: 'wardrobe_add_from_image', arguments: { imageId: reattachedCutoutId } } },
+          result(detailsNeeded, 'limited', reattachedCutoutId),
+        ))
+      }
       return route.fulfill(response(
-        { type: 'tool_request', token: 'save', call: { id: 'save', name: 'wardrobe_add_from_image', arguments: { imageId: cutoutId, fallbackDraft: draft } } },
+        { type: 'tool_request', token: 'save', call: { id: 'save', name: 'wardrobe_add_from_image', arguments: { imageId: reattachedCutoutId, fallbackDraft: draft } } },
         result(added, 'completed'),
       ))
     }
@@ -471,21 +481,34 @@ test('a photo can be retried after reload and saved with explicit details when r
   expect(messages[1].attachments).toContainEqual({ id: originalId, name: 'jacket.png', processing: 'original' })
   expect(writes).toHaveLength(0)
 
+  await chat.locator('input[type="file"]').setInputFiles({ name: 'jacket-copy.png', mimeType: 'image/png', buffer: original })
+  await expect(chat.getByRole('img', { name: 'jacket-copy.png' })).toBeVisible()
+  await input.fill('Удали фон и добавь в гардероб')
+  await input.press('Enter')
+  await expect(chat.getByText(detailsNeeded, { exact: true })).toHaveCount(2)
+  const reattachedId = messages[2].currentImageIds![0]
+  expect(reattachedId).not.toBe(originalId)
+  expect(messages[2].photoContinuation).toBeUndefined()
+  expect(submissions).toBe(2)
+
   await input.fill('Синяя куртка')
   await input.press('Enter')
   await expect(chat.getByText(added, { exact: true })).toHaveCount(1)
   await expect(chat.getByRole('button', { name: 'Открыть вещь' })).toBeVisible()
-  expect(messages[2].currentImageIds).toEqual([])
-  expect(messages[2].photoContinuation).toEqual({ imageId: cutoutId })
-  expect(messages[2].attachments).toContainEqual({ id: cutoutId, name: 'jacket.png', processing: 'background-removed', sourceImageId: originalId })
+  expect(messages[3].currentImageIds).toEqual([])
+  expect(messages[3].photoContinuation).toEqual({ imageId: reattachedCutoutId! })
+  expect(messages[3].attachments).toContainEqual({ id: cutoutId, name: 'jacket.png', processing: 'background-removed', sourceImageId: originalId })
+  expect(messages[3].attachments).toContainEqual({ id: reattachedCutoutId!, name: 'jacket-copy.png', processing: 'background-removed', sourceImageId: reattachedId })
   expect(results).toMatchObject([
     { callId: 'failed', result: { ok: false, code: 'cutout_unavailable' } },
     { callId: 'cutout', result: { ok: true, image: { id: cutoutId } } },
     { callId: 'inspect', result: { ok: false, code: 'vision_unavailable' } },
+    { callId: 'cached', result: { ok: true, image: { id: reattachedCutoutId! } } },
+    { callId: 'inspect-copy', result: { ok: false, code: 'vision_unavailable' } },
     { callId: 'save', result: { ok: true, garment: draft } },
   ])
   expect(submissions).toBe(2)
-  expect(inspections).toBe(2)
+  expect(inspections).toBe(3)
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({
     garment: draft, photo: { processing: 'background-removed', original: original.toString('base64'), display: display.toString('base64') },

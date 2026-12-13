@@ -61,11 +61,12 @@ export async function askWardrobePhoto({
   const previousCommand = history.slice(Math.max(lastPhotoIndex, 0)).findLast(item => {
     if (item.role !== 'user') return false
     const prior = wardrobePhotoIntent(item.text)
-    return !prior.retry && (prior.removing || prior.adding || prior.original)
+    return prior.forbidsAdd || !prior.retry && (prior.removing || prior.adding || prior.original)
   })
   const previousIntent = wardrobePhotoIntent(previousCommand?.text ?? '')
-  const requiresCutout = intent.requiresCutout || !intent.original && !intent.removing &&
-    (intent.retry || !!photoContinuation) && previousIntent.requiresCutout
+  const forbidsAdd = intent.forbidsAdd || intent.retryCutoutOnly || intent.retry && previousIntent.forbidsAdd
+  const requiresCutout = !forbidsAdd && (intent.requiresCutout || !intent.original && !intent.removing &&
+    (intent.retry || !!photoContinuation) && previousIntent.requiresCutout)
   const originalIds = currentImageIds.length ? currentImageIds : history[lastPhotoIndex]?.attachments?.map(item => item.id) ?? []
   const targetIds = photoContinuation ? [photoContinuation.imageId] : originalIds
   const references = history.flatMap(item => [
@@ -85,8 +86,8 @@ export async function askWardrobePhoto({
   const receipts: WardrobeToolReceipt[] = []
   const execute = createChatToolExecutor({
     repository, assets, allowedImageIds: images.map(image => image.id),
-    photoPolicy: (requiresCutout || currentImageIds.length && intent.removing) && targetIds.length
-      ? { requiresCutout, allowAdd: requiresCutout || intent.adding, targetIds } : undefined,
+    photoPolicy: (forbidsAdd || requiresCutout || currentImageIds.length && intent.removing) && targetIds.length
+      ? { requiresCutout, allowAdd: !forbidsAdd && (requiresCutout || intent.adding), targetIds } : undefined,
     async apply(action, photo) {
       const result = await repository.applyAgentActionWithReceipt(action, photo)
       window.dispatchEvent(new Event(WARDROBE_CHANGED))
