@@ -9,4 +9,4 @@ export type WardrobeClientResult = {
   inspection?: Pick<WardrobePhotoInspection, 'status' | 'draft' | 'description' | 'uncertainties'>
   garment?: AgentGarment; receipt?: WardrobeToolReceipt
 }
-export type WardrobeClientArguments = { imageId?: string; focus?: string; overrides?: Partial<WardrobeGarmentDraft>; garmentId?: string; expectedUpdatedAt?: string; changes?: Partial<WardrobeGarmentDraft> }
+export type WardrobeClientArguments = { imageId?: string; focus?: string; overrides?: Partial<WardrobeGarmentDraft>; fallbackDraft?: WardrobeGarmentDraft; garmentId?: string; expectedUpdatedAt?: string; changes?: Partial<WardrobeGarmentDraft> }

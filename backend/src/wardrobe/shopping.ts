@@ -1,36 +1,7 @@
 import type { WardrobeCategory, WardrobeGarmentDraft } from '../../../shared/wardrobe-agent.js'
 import { colorsOfWord, words } from './search.js'
 
-const garmentTypes = [
-  ['tops', 'футболка', /футболк|\bt[ -]?shirt/iu],
-  ['tops', 'поло', /(?<!\p{L})поло(?!\p{L})|\bpolo\b/iu],
-  ['tops', 'рубашка', /рубаш|сорочк|(?<![-\p{L}])shirts?\b/iu],
-  ['tops', 'блузка', /блуз|\bblouse/iu],
-  ['tops', 'кардиган', /кардиган|\bcardigan/iu],
-  ['tops', 'свитер', /свитер|джемпер|пуловер|водолазк|\bsweater|\bturtleneck/iu],
-  ['tops', 'худи', /худи|толстовк|свитшот|\bhoodie|\bsweatshirt/iu],
-  ['bottoms', 'джинсы', /(?<!\p{L})джинс(?:ы|ов|ам|ами|ах)?(?!\p{L})|\bjeans\b/iu],
-  ['bottoms', 'брюки', /брюк|чинос|\btrousers|\bpants/iu],
-  ['bottoms', 'шорты', /шорт|\bshorts\b/iu],
-  ['bottoms', 'юбка', /юбк|\bskirt/iu],
-  ['dresses', 'платье', /плать|\bdress(?:es)?\b/iu],
-  ['outerwear', 'пальто', /пальто|\b(?:over)?coat\b/iu],
-  ['outerwear', 'тренч', /тренч|\btrench/iu],
-  ['outerwear', 'куртка', /куртк|\bjacket/iu],
-  ['outerwear', 'бомбер', /бомбер|\bbomber/iu],
-  ['outerwear', 'пиджак', /пиджак|\bblazer/iu],
-  ['shoes', 'кроссовки', /кроссов|кед[ыаи]?\b|\bsneaker|\btrainers/iu],
-  ['shoes', 'ботинки', /ботин|\bboots?\b/iu],
-  ['shoes', 'лоферы', /лофер|\bloafers?\b/iu],
-  ['shoes', 'балетки', /балетк|\bballet flats?/iu],
-  ['shoes', 'туфли', /туфл|\bpumps\b/iu],
-  ['shoes', 'обувь', /обув|\bshoes\b/iu],
-  ['bags', 'сумка', /сумк|кроссбоди|тоут|\b(?:hand|crossbody )?bags?\b/iu],
-  ['bags', 'рюкзак', /рюкзак|\bbackpack/iu],
-  ['accessories', 'шарф', /шарф|\bscar(?:f|ves)/iu],
-  ['accessories', 'ремень', /ремен|ремн|\bbelt/iu],
-  ['accessories', 'шапка', /шапк|\bbeanie/iu],
-] as const satisfies readonly (readonly [WardrobeCategory, string, RegExp])[]
+import { garmentTypes } from '../../../shared/wardrobe-photo-intent.mjs'
 
 const facets = {
   material: [['хлопок', /хлоп|\bcotton/iu], ['лён', /л[её]н|льн|\blinen/iu], ['шерсть', /шерст|\bwool/iu], ['деним', /джинсов|деним|\bdenim/iu], ['кожа', /кожан|кож[аиуы]|\bleather/iu], ['замша', /замш|\bsuede/iu]],

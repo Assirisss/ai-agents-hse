@@ -33,9 +33,11 @@ export type WardrobeAction = { id: string; reason: string } & (
 export type WardrobeProduct = Extract<WardrobeAction, { kind: 'product' }>
 export type WardrobeSource = { id: string; title: string; url: string; publishedAt: string | null; sourceName: string; read?: boolean; excerpt?: string; checkedAt?: string }
 export type WardrobeTrace = { tool: string; status: 'ok' | 'error'; summary: string; durationMs: number }
+export type WardrobePhotoContinuation = { imageId: string; description?: string }
 export type WardrobeAgentReply = {
   text: string; status: 'completed' | 'limited' | 'unavailable'; provider: string | null
   actions: WardrobeAction[]; sources: WardrobeSource[]; trace: WardrobeTrace[]; warnings: string[]
+  photoContinuation?: WardrobePhotoContinuation
   metrics?: { modelCalls: number; toolCalls: number; durationMs: number; promptTokens: number; completionTokens: number; costUsd: number | null; models: string[] }
 }
 export type WardrobeChatMessage = {
@@ -56,6 +58,7 @@ export type WardrobeChatRequest = {
   photoContext?: WardrobePhotoContext[]
   attachments?: { id: string; name: string; processing: 'original' | 'background-removed'; sourceImageId?: string }[]
   currentImageIds?: string[]
+  photoContinuation?: WardrobePhotoContinuation
   turnId?: string
   /** Real weather and calendar of `today`, so the stylist can dress for the day. */
   dayContext?: { city?: string; weather?: string; events: { time: string; title: string }[] }

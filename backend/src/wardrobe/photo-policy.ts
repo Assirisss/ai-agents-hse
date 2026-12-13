@@ -2,25 +2,28 @@ import type { WardrobeChatRequest } from '../../../shared/wardrobe-agent.js'
 import { wardrobePhotoIntent } from '../../../shared/wardrobe-photo-intent.mjs'
 import type { WardrobeClientArguments, WardrobeClientResult, WardrobeClientToolName } from '../../../shared/wardrobe-tools.js'
 
-const attachmentMarker = '\nИзображения: '
+export const attachmentMarker = '\nИзображения: '
 
-function previousAttachmentIds(history: WardrobeChatRequest['history']) {
-  const turn = history.findLast(item => item.role === 'user' && item.content.includes(attachmentMarker))
-  if (!turn) return []
+export function previousPhotoTurn(history: WardrobeChatRequest['history']) {
+  const index = history.findLastIndex(item => item.role === 'user' && item.content.includes(attachmentMarker))
+  if (index < 0) return { ids: [], messages: [] }
   try {
-    const ids: unknown = JSON.parse(turn.content.split(attachmentMarker)[1].split('\n')[0])
-    return Array.isArray(ids) ? ids.flatMap(item => typeof item?.id === 'string' ? [item.id] : []) : []
-  } catch { return [] }
+    const ids: unknown = JSON.parse(history[index].content.split(attachmentMarker)[1].split('\n')[0])
+    return {
+      ids: Array.isArray(ids) ? ids.flatMap(item => typeof item?.id === 'string' ? [item.id] : []) : [],
+      messages: history.slice(index).flatMap(turn => turn.role === 'user' ? [turn.content.split(attachmentMarker)[0]] : []),
+    }
+  } catch { return { ids: [], messages: [] } }
 }
 
 export function wardrobePhotoPolicy(request: WardrobeChatRequest, hasGarment: (id: string) => boolean) {
   const current = wardrobePhotoIntent(request.message)
-  const previous = current.retry ? request.history.filter(turn => turn.role === 'user')
-    .map(turn => wardrobePhotoIntent(turn.content.split(attachmentMarker)[0]))
-    .findLast(intent => (intent.adding || intent.removing) && !intent.retry) : undefined
+  const previousPhoto = previousPhotoTurn(request.history)
+  const previous = current.retry && !request.currentImageIds?.length ? previousPhoto.messages.map(wardrobePhotoIntent)
+    .findLast(intent => intent.forbidsAdd || (intent.adding || intent.removing) && !intent.retry) : undefined
   const intent = current.original || current.removing ? current : previous ?? current
   const attachments = new Map(request.attachments?.map(image => [image.id, image]))
-  const targets = new Set(request.currentImageIds?.length ? request.currentImageIds : previousAttachmentIds(request.history))
+  const targets = new Set(request.currentImageIds?.length ? request.currentImageIds : previousPhoto.ids)
   const explicitReplacement = /(?:замени(?:ть)?|поменяй|сменить|смени|обнови)\s+(?:(?:это|старое|текущее)\s+)?(?:фото|фотографи[юя])/iu.test(request.message)
   const explicitUpdate = /(?:измен[иия]|поменяй|исправь|обнови|переименуй)[^.!?]{0,35}(?:карточ|описан|назван|цвет|категор|сезон|бренд|замет)/iu.test(request.message)
   const cutouts = new Map<string, string>()
@@ -49,7 +52,7 @@ export function wardrobePhotoPolicy(request: WardrobeChatRequest, hasGarment: (i
       return
     }
     if (tool === 'wardrobe_add_from_image') {
-      if (!intent.adding) throw new Error('Пользователь не просил сохранять вещь.')
+      if (!intent.adding || current.forbidsAdd || current.retryCutoutOnly) throw new Error('Пользователь не просил сохранять вещь.')
       if (!selected(imageId) || origin(imageId).startsWith('garment:')) throw new Error('Для добавления используй вложение текущего запроса.')
       if (intent.requiresCutout && !isCutout(imageId)) throw new Error('Сначала успешно удали фон, затем используй imageId результата. Исходник сохранять нельзя.')
       if (intent.original && isCutout(imageId)) throw new Error('Пользователь попросил сохранить исходную фотографию.')

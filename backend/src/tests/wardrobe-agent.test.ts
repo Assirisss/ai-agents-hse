@@ -49,7 +49,7 @@ void test('a failed cutout never opens a path to save the original or another at
   assert.deepEqual(executor, ['wardrobe_remove_background'])
   assert.equal(result.status, 'limited')
   assert.match(result.text, /Не удалось удалить фон.*Новая запись[^.]+не создана/s)
-  assert.match(result.text, /сохрани оригинал/)
+  assert.match(result.text, /сохрани оригинал/i)
   assert.doesNotMatch(result.text, /Успешно сохранил/)
 
   const mislabeled = new WardrobeAgentService(scripted([[remove], [raw], [finished]]))
@@ -58,7 +58,7 @@ void test('a failed cutout never opens a path to save the original or another at
     return { ok: true, image: { id: 'new-raw', name: 'Куртка', processing: 'background-removed' } }
   })
   assert.equal(badResult.status, 'limited')
-  assert.deepEqual(badResult.trace.slice(0, 2).map(step => step.status), ['error', 'error'])
+  assert.deepEqual(badResult.trace.map(step => step.status), ['error'])
 })
 
 void test('photo inspection cannot save, and a later explicit original save can use the same photo', async () => {

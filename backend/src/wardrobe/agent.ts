@@ -13,6 +13,7 @@ import { publicTrendTopic, type ProductFinder } from '../research/products.js'
 import { matchesText, searchGarments, words } from './search.js'
 import { clothingShopping, colorNames, shoppingCompanions, shoppingDiscussion, shoppingPrice, type ClothingShopping } from './shopping.js'
 import { wardrobePhotoPolicy } from './photo-policy.js'
+import { runWardrobePhotoCommand, wardrobePhotoCommand } from './photo-command.js'
 
 export class WardrobeAgentError extends Error {
   constructor(message: string, public readonly statusCode = 400) { super(message) }
@@ -177,15 +178,17 @@ export class WardrobeAgentService {
     const tomorrow = new Date(this.clock().getTime() + 86400000).toISOString().slice(0, 10)
     if (request.today > tomorrow) throw new WardrobeAgentError('Проверьте дату на устройстве.')
     if (this.running >= 2) throw new WardrobeAgentError('Стилист уже обрабатывает два запроса. Повторите чуть позже.', 429)
-    const shopping = clothingShopping(request.message, request.history)
-    const discussion = shoppingDiscussion(request.message, request.history)
-    if (!this.planner && !shopping && !discussion) return { text: 'Модель стилиста пока не подключена. Настройте общий провайдер модели на backend. Каталог, доска образов и список покупок доступны вручную.', provider: null, status: 'unavailable', actions: [], sources: [], trace: [], warnings: [] }
+    const photoCommand = clientExecute && wardrobePhotoCommand(request)
+    const shopping = photoCommand ? undefined : clothingShopping(request.message, request.history)
+    const discussion = photoCommand ? undefined : shoppingDiscussion(request.message, request.history)
+    if (!this.planner && !shopping && !discussion && !photoCommand) return { text: 'Модель стилиста пока не подключена. Настройте общий провайдер модели на backend. Каталог, доска образов и список покупок доступны вручную.', provider: null, status: 'unavailable', actions: [], sources: [], trace: [], warnings: [] }
     this.running++
     const controller = new AbortController()
     this.controllers.add(controller)
     const timeout = shopping ? 45_000 : clientExecute ? 900_000 : this.planner?.provider === 'runpod' ? 300_000 : 150_000
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout), ...(externalSignal ? [externalSignal] : [])])
     try {
+      if (photoCommand && clientExecute) return await runWardrobePhotoCommand(request, photoCommand, call => within(clientExecute(call, signal), signal), signal, onProgress)
       if (shopping) return await this.runShopping(shopping, request, signal, onProgress)
       if (discussion) return await this.discussProducts(discussion, request, signal, onProgress)
       return await this.run(request, signal, onProgress, clientExecute)

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../../backend/src/app.js'
 import { FinanceChatService } from '../../backend/src/finance/chat.js'
@@ -12,7 +13,9 @@ import { PlanningStore } from '../../backend/src/planning/store.js'
 import type { OrchestratorAskRequest, OrchestratorReply } from '../../shared/orchestrator'
 import type { CoachDraft } from '../../shared/health-agent'
 import type { HealthCapabilities, HealthState } from '../../shared/health'
-import type { WardrobeAgentReply, WardrobeChatRequest, WardrobeProduct } from '../../shared/wardrobe-agent'
+import type { AgentGarment, WardrobeAgentEvent, WardrobeAgentReply, WardrobeChatRequest, WardrobeGarmentDraft, WardrobeProduct } from '../../shared/wardrobe-agent'
+import type { WardrobePhotoUpload } from '../../shared/wardrobe-data'
+import type { WardrobeClientResult } from '../../shared/wardrobe-tools'
 
 const assistantName = 'Агент Graphite'
 const noUsage = { modelCalls: 0, promptTokens: null, completionTokens: null, costUsd: null }
@@ -315,6 +318,7 @@ test('photo attachments use browser wardrobe tools inside the same conversation'
 })
 
 test('an unavailable cutout cannot save the original or leave a misleading success in the chat', async ({ page }) => {
+  const modelWarning = 'Не удалось получить корректный ответ модели.'
   const toolResults: { result: { ok: boolean; code?: string } }[] = []
   let writes = 0
   let inspections = 0
@@ -336,7 +340,7 @@ test('an unavailable cutout cannot save the original or leave a misleading succe
       return route.fulfill({ contentType: 'application/x-ndjson', body: [
         { type: 'tool_request', token: 'clean', call: { id: 'clean', name: 'wardrobe_remove_background', arguments: { imageId } } },
         { type: 'tool_request', token: 'add', call: { id: 'add', name: 'wardrobe_add_from_image', arguments: { imageId } } },
-        { type: 'result', reply: { text: 'Вещь добавлена.', status: 'completed', provider: 'polza', actions: [], sources: [], trace: [], warnings: [] } },
+        { type: 'result', reply: { text: 'Вещь добавлена.', status: 'completed', provider: 'polza', actions: [], sources: [], trace: [], warnings: [modelWarning] } },
       ].map(event => JSON.stringify(event)).join('\n') + '\n' })
     }
     return route.fulfill({ status: 404, json: {} })
@@ -351,9 +355,164 @@ test('an unavailable cutout cannot save the original or leave a misleading succe
   await chat.getByRole('button', { name: 'Отправить вопрос' }).click()
   await expect(chat.getByText(/Вещь не добавлена, фото осталось в чате/)).toBeVisible()
   await expect(chat.getByText('Вещь добавлена.', { exact: true })).toHaveCount(0)
+  await expect(chat.getByText(modelWarning, { exact: true })).toHaveCount(0)
   expect(toolResults.map(({ result }) => [result.ok, result.code])).toEqual([[false, 'cutout_unavailable'], [false, 'cutout_unavailable']])
   expect(writes).toBe(0)
   expect(inspections).toBe(0)
+})
+
+test('a photo can be retried after reload and saved with explicit details when recognition is down', async ({ page }) => {
+  const cutoutFailed = 'Не удалось убрать фон. Напишите «Повтори добавление», чтобы продолжить с этим снимком.'
+  const detailsNeeded = 'Фон удалён. Напишите название и цвет вещи, чтобы добавить её.'
+  const added = 'Вещь «Синяя куртка» добавлена с фото без фона.'
+  const draft: WardrobeGarmentDraft = { name: 'Синяя куртка', category: 'outerwear', color: 'blue', season: 'all', brand: '', notes: '' }
+  const messages: WardrobeChatRequest[] = []
+  const results: { callId: string; result: WardrobeClientResult }[] = []
+  const writes: { garment: AgentGarment; photo: WardrobePhotoUpload }[] = []
+  let original: Buffer
+  let display: Buffer
+  let cutoutId: string
+  let reattachedCutoutId: string
+  let submissions = 0
+  let inspections = 0
+  function response(...events: WardrobeAgentEvent[]) {
+    return { contentType: 'application/x-ndjson', body: events.map(event => JSON.stringify(event)).join('\n') + '\n' }
+  }
+  function result(text: string, status: WardrobeAgentReply['status'], imageId?: string): WardrobeAgentEvent {
+    return { type: 'result', reply: { text, status, provider: null, actions: [], sources: [], trace: [], warnings: [],
+      ...(imageId ? { photoContinuation: { imageId } } : {}) } }
+  }
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/wardrobe/data/actions') {
+      const write = request.postDataJSON() as typeof writes[number]
+      writes.push(write)
+      return route.fulfill({ json: { message: added, recordId: write.garment.id } })
+    }
+    if (path === '/api/wardrobe/data/garments') return route.fulfill({ json: writes.map(({ garment, photo }) => ({
+      ...garment, photo: { processing: photo.processing, displayUrl: '/api/wardrobe/test-cutout.png', originalUrl: '/api/wardrobe/test-original.png' },
+    })) })
+    if (path === '/api/wardrobe/test-cutout.png') return route.fulfill({ contentType: 'image/png', body: display })
+    if (path === '/api/wardrobe/test-original.png') return route.fulfill({ contentType: 'image/png', body: original })
+    if (path.startsWith('/api/wardrobe/data/')) return route.fulfill({ json: [] })
+    if (path === '/api/wardrobe/agent/capabilities') return route.fulfill({ json: { configured: false, provider: null, tools: [] } })
+    if (path === '/api/wardrobe/photos/remove-background') {
+      submissions++
+      return submissions === 1
+        ? route.fulfill({ status: 503, json: { error: 'Обработчик недоступен' } })
+        : route.fulfill({ json: { id: 'fixture', status: 'succeeded' } })
+    }
+    if (path === '/api/wardrobe/photos/jobs/fixture/result') return route.fulfill({ contentType: 'image/png', body: display })
+    if (path === '/api/wardrobe/agent/photos/inspect') {
+      inspections++
+      return route.fulfill({ status: 503, json: { error: 'Сервис распознавания недоступен', code: 'vision_unavailable', retryable: true } })
+    }
+    if (path.startsWith('/api/wardrobe/agent/tool-results/')) {
+      results.push(request.postDataJSON())
+      return route.fulfill({ json: { saved: true } })
+    }
+    if (path === '/api/wardrobe/agent/chat/stream') {
+      const payload = request.postDataJSON() as WardrobeChatRequest
+      messages.push(payload)
+      const imageId = messages[0].currentImageIds![0]
+      if (messages.length === 1) return route.fulfill(response(
+        { type: 'tool_request', token: 'failed', call: { id: 'failed', name: 'wardrobe_remove_background', arguments: { imageId } } },
+        result(cutoutFailed, 'limited', imageId),
+      ))
+      if (messages.length === 2) return route.fulfill(response(
+        { type: 'tool_request', token: 'cutout', call: { id: 'cutout', name: 'wardrobe_remove_background', arguments: { imageId } } },
+        { type: 'tool_request', token: 'inspect', call: { id: 'inspect', name: 'wardrobe_add_from_image', arguments: { imageId: cutoutId } } },
+        result(detailsNeeded, 'limited', cutoutId),
+      ))
+      if (messages.length === 3) {
+        const reattachedId = payload.currentImageIds![0]
+        reattachedCutoutId = 'cutout-' + createHash('sha256').update(reattachedId + ':' + cutoutId.slice('cutout-'.length)).digest('hex')
+        return route.fulfill(response(
+          { type: 'tool_request', token: 'cached', call: { id: 'cached', name: 'wardrobe_remove_background', arguments: { imageId: reattachedId } } },
+          { type: 'tool_request', token: 'inspect-copy', call: { id: 'inspect-copy', name: 'wardrobe_add_from_image', arguments: { imageId: reattachedCutoutId } } },
+          result(detailsNeeded, 'limited', reattachedCutoutId),
+        ))
+      }
+      return route.fulfill(response(
+        { type: 'tool_request', token: 'save', call: { id: 'save', name: 'wardrobe_add_from_image', arguments: { imageId: reattachedCutoutId, fallbackDraft: draft } } },
+        result(added, 'completed'),
+      ))
+    }
+    return route.fulfill({ status: 404, json: {} })
+  })
+  await page.goto('/?section=wardrobe')
+  await page.getByRole('button', { name: 'Спросить стилиста' }).click()
+  const chat = page.getByRole('dialog', { name: assistantName })
+  const input = chat.getByRole('textbox', { name: 'Сообщение Graphite' })
+  const [originalData, displayData] = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 12
+    canvas.height = 12
+    const context = canvas.getContext('2d')!
+    context.fillStyle = 'blue'
+    context.fillRect(0, 0, 12, 12)
+    const original = canvas.toDataURL()
+    context.clearRect(0, 0, 4, 12)
+    return [original, canvas.toDataURL()]
+  })
+  original = Buffer.from(originalData.split(',')[1], 'base64')
+  display = Buffer.from(displayData.split(',')[1], 'base64')
+  cutoutId = 'cutout-' + createHash('sha256').update(original).digest('hex')
+  await chat.locator('input[type="file"]').setInputFiles({ name: 'jacket.png', mimeType: 'image/png', buffer: original })
+  await expect(chat.getByRole('img', { name: 'jacket.png' })).toBeVisible()
+  await input.fill('Привет, удали фон и добавь вещь в гардероб')
+  await input.press('Enter')
+  await expect(chat.getByText(cutoutFailed, { exact: true })).toHaveCount(1)
+  expect(writes).toHaveLength(0)
+  expect(inspections).toBe(0)
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Спросить стилиста' }).click()
+  await expect(chat.getByRole('img', { name: 'jacket.png' })).toHaveCount(1)
+  await input.fill('Повтори добавление')
+  await input.press('Enter')
+  await expect(chat.getByText(detailsNeeded, { exact: true })).toHaveCount(1)
+  await expect(chat.getByText('Фон удалён. Фото без фона готово.', { exact: true })).toHaveCount(0)
+  await expect(chat.getByRole('img', { name: 'Фото без фона' })).toBeVisible()
+  const originalId = messages[0].currentImageIds![0]
+  expect(messages[1].currentImageIds).toEqual([])
+  expect(messages[1].photoContinuation).toEqual({ imageId: originalId })
+  expect(messages[1].attachments).toContainEqual({ id: originalId, name: 'jacket.png', processing: 'original' })
+  expect(writes).toHaveLength(0)
+
+  await chat.locator('input[type="file"]').setInputFiles({ name: 'jacket-copy.png', mimeType: 'image/png', buffer: original })
+  await expect(chat.getByRole('img', { name: 'jacket-copy.png' })).toBeVisible()
+  await input.fill('Удали фон и добавь в гардероб')
+  await input.press('Enter')
+  await expect(chat.getByText(detailsNeeded, { exact: true })).toHaveCount(2)
+  const reattachedId = messages[2].currentImageIds![0]
+  expect(reattachedId).not.toBe(originalId)
+  expect(messages[2].photoContinuation).toBeUndefined()
+  expect(submissions).toBe(2)
+
+  await input.fill('Синяя куртка')
+  await input.press('Enter')
+  await expect(chat.getByText(added, { exact: true })).toHaveCount(1)
+  await expect(chat.getByRole('button', { name: 'Открыть вещь' })).toBeVisible()
+  expect(messages[3].currentImageIds).toEqual([])
+  expect(messages[3].photoContinuation).toEqual({ imageId: reattachedCutoutId! })
+  expect(messages[3].attachments).toContainEqual({ id: cutoutId, name: 'jacket.png', processing: 'background-removed', sourceImageId: originalId })
+  expect(messages[3].attachments).toContainEqual({ id: reattachedCutoutId!, name: 'jacket-copy.png', processing: 'background-removed', sourceImageId: reattachedId })
+  expect(results).toMatchObject([
+    { callId: 'failed', result: { ok: false, code: 'cutout_unavailable' } },
+    { callId: 'cutout', result: { ok: true, image: { id: cutoutId } } },
+    { callId: 'inspect', result: { ok: false, code: 'vision_unavailable' } },
+    { callId: 'cached', result: { ok: true, image: { id: reattachedCutoutId! } } },
+    { callId: 'inspect-copy', result: { ok: false, code: 'vision_unavailable' } },
+    { callId: 'save', result: { ok: true, garment: draft } },
+  ])
+  expect(submissions).toBe(2)
+  expect(inspections).toBe(3)
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({
+    garment: draft, photo: { processing: 'background-removed', original: original.toString('base64'), display: display.toString('base64') },
+  })
 })
 
 test('wardrobe receipts keep the garment link without repeating the chat answer', async ({ page }) => {
