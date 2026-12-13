@@ -116,20 +116,27 @@ export function createChatToolExecutor(options: {
           return result
         }
       }
-      let inspected: Awaited<ReturnType<typeof inspect>>
-      try { inspected = await inspect(asset, focus, signal) }
+      let inspection: WardrobeClientResult['inspection']
+      let fallbackDraft: WardrobeGarmentDraft | undefined
+      try {
+        const { status, draft, description, uncertainties } = await inspect(asset, focus, signal)
+        inspection = { status, draft, description, uncertainties }
+      }
       catch (cause) {
         if (signal.aborted) throw cause
         if (!(cause instanceof PhotoInspectionError)) throw cause
-        return { ok: false, error: cause.message, code: cause.code, retryable: cause.retryable, image: { id: asset.id, name: asset.name.slice(0, 120), processing: asset.photo.processing } }
+        fallbackDraft = call.name === 'wardrobe_add_from_image' && cause.code !== 'vision_invalid_image' ? args.fallbackDraft : undefined
+        if (!fallbackDraft) {
+          return { ok: false, error: cause.message, code: cause.code, retryable: cause.retryable, image: { id: asset.id, name: asset.name.slice(0, 120), processing: asset.photo.processing } }
+        }
       }
       signal.throwIfAborted()
-      const inspection = { status: inspected.status, draft: inspected.draft, description: inspected.description, uncertainties: inspected.uncertainties }
       result = { ok: true, inspection }
       if (call.name === 'wardrobe_add_from_image') {
-        if (inspection.status !== 'recognized' || !inspection.draft) return { ok: false, inspection, error: 'Вещь не добавлена. ' + inspection.description }
-        const draft = { ...inspection.draft, ...changes(args.overrides ?? {}) }
-        const action: WardrobeAction = { id: actionId, kind: 'garment', draft, reason: inspection.description }
+        const draft = inspection?.status === 'recognized' ? inspection.draft : fallbackDraft
+        if (!draft) return { ok: false, inspection, error: 'Вещь не добавлена. ' + (inspection?.description ?? 'Укажите, какая вещь на фото.') }
+        const action: WardrobeAction = { id: actionId, kind: 'garment', draft: { ...draft, ...changes(args.overrides ?? {}) },
+          reason: inspection?.description ?? 'Название и цвет вещи указаны пользователем' }
         signal.throwIfAborted()
         const applied = await options.apply(action, asset.photo)
         const summary = typeof applied === 'string' ? applied : applied.message

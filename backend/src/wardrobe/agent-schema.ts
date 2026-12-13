@@ -43,6 +43,7 @@ export const chatRequestSchema = z.object({
   photoContext: z.array(z.object({ status: z.enum(['saved', 'discussed', 'unclear', 'failed']), description: z.string().max(1600), garmentId: id.optional() }).strict()).max(3).optional(),
   attachments: z.array(imageReferenceSchema).max(12).optional(), turnId: z.string().uuid().optional(),
   currentImageIds: z.array(id).max(3).optional(),
+  photoContinuation: z.object({ imageId: id, description: name.optional() }).strict().optional(),
   dayContext: z.object({
     city: z.string().trim().max(60).optional(),
     weather: z.string().trim().max(400).optional(),

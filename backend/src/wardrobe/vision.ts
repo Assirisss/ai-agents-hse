@@ -31,7 +31,7 @@ export interface WardrobeVision {
 export async function normalizeVisionImage(image: string) {
   const [header, encoded] = image.split(',')
   const bytes = Buffer.from(encoded ?? '', 'base64')
-  if (!bytes.length || bytes.length > 2 * 1024 * 1024) throw new WardrobeVisionError('Уменьшите фото до 2 МБ для распознавания.', 400)
+  if (!bytes.length || bytes.length > 2 * 1024 * 1024) throw new WardrobeVisionError('Уменьшите фото до 2 МБ для распознавания.', 400, 'vision_invalid_image')
   try {
     const decoder = sharp(bytes, { limitInputPixels: 40_000_000, failOn: 'warning' })
     const metadata = await decoder.metadata()
@@ -39,7 +39,7 @@ export async function normalizeVisionImage(image: string) {
     if (!mime || header !== `data:${mime};base64` || (metadata.pages ?? 1) > 1) throw new Error('Invalid image format')
     const normalized = await decoder.rotate().resize(1024, 1024, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer()
     return `data:image/jpeg;base64,${normalized.toString('base64')}`
-  } catch { throw new WardrobeVisionError('Не удалось прочитать фотографию. Пришлите обычное фото JPG, PNG или WebP.', 400) }
+  } catch { throw new WardrobeVisionError('Не удалось прочитать фотографию. Пришлите обычное фото JPG, PNG или WebP.', 400, 'vision_invalid_image') }
 }
 
 const prompt = `Ты — инструмент распознавания одежды персонального гардероба. Посмотри на фото и верни строго JSON по схеме, по-русски.

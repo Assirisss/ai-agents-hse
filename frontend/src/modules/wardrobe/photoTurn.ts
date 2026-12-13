@@ -1,9 +1,9 @@
 import type { Agenda } from '../../../../shared/planning'
-import type { WardrobeChatMessage, WardrobeChatRequest } from '../../../../shared/wardrobe-agent'
+import type { WardrobeAgentReply, WardrobeChatMessage, WardrobeChatRequest, WardrobePhotoContinuation } from '../../../../shared/wardrobe-agent'
 import type { WardrobeWeather } from '../../../../shared/wardrobe-context'
 import type { WardrobeToolReceipt } from '../../../../shared/wardrobe-tools'
 import { wardrobePhotoIntent } from '../../../../shared/wardrobe-photo-intent.mjs'
-import { askStylist, conversationHistory, getStylistCapabilities, readAgentSnapshot, traceLabels } from './agentClient'
+import { askStylist, conversationHistory, readAgentSnapshot, traceLabels } from './agentClient'
 import { createChatAssets, type ChatAssets } from './chatAssets'
 import type { PendingChatPhoto } from './chatPhotos'
 import { createChatToolExecutor } from './chatTools'
@@ -41,11 +41,12 @@ async function dayContext(today: string, signal: AbortSignal): Promise<WardrobeC
 }
 
 export async function askWardrobePhoto({
-  history, message, photos, signal, onAttachments, onStatus, onReceipt,
+  history, message, photos, photoContinuation, signal, onAttachments, onStatus, onReceipt,
 }: {
   history: WardrobeChatMessage[]
   message: string
   photos: PendingChatPhoto[]
+  photoContinuation?: WardrobePhotoContinuation
   signal: AbortSignal
   onAttachments: (attachments: NonNullable<WardrobeChatMessage['attachments']>) => void
   onStatus: (status: string) => void
@@ -56,35 +57,32 @@ export async function askWardrobePhoto({
   const repository = serverWardrobeRepository
   const currentImageIds = photos.map(photo => photo.id)
   const intent = wardrobePhotoIntent(message)
-  const lastPhoto = history.findLast(item => item.role === 'user' && item.attachments?.length)
-  const previousCommand = history.findLast(item => {
+  const lastPhotoIndex = history.findLastIndex(item => item.role === 'user' && item.attachments?.length)
+  const previousCommand = history.slice(Math.max(lastPhotoIndex, 0)).findLast(item => {
     if (item.role !== 'user') return false
     const prior = wardrobePhotoIntent(item.text)
-    return prior.removing || prior.adding || prior.original
+    return !prior.retry && (prior.removing || prior.adding || prior.original)
   })
   const previousIntent = wardrobePhotoIntent(previousCommand?.text ?? '')
-  const requiresCutout = intent.requiresCutout || !intent.original && intent.retry && previousIntent.requiresCutout
-  const targetIds = currentImageIds.length ? currentImageIds : lastPhoto?.attachments?.map(item => item.id) ?? []
+  const requiresCutout = intent.requiresCutout || !intent.original && !intent.removing &&
+    (intent.retry || !!photoContinuation) && previousIntent.requiresCutout
+  const originalIds = currentImageIds.length ? currentImageIds : history[lastPhotoIndex]?.attachments?.map(item => item.id) ?? []
+  const targetIds = photoContinuation ? [photoContinuation.imageId] : originalIds
   const references = history.flatMap(item => [
     ...(item.attachments ?? []).map(ref => ref.id),
     ...(item.reply?.actions ?? []).flatMap(action => 'imageId' in action && action.imageId ? [action.imageId] : []),
     ...(item.receipts ?? []).flatMap(receipt => receipt.imageId ? [receipt.imageId] : []),
   ])
-  const imageIds = [...new Set([...references, ...currentImageIds])].slice(-12)
+  const priority = new Set([...originalIds, ...targetIds])
+  const imageIds = [...new Set(references.filter(id => !priority.has(id))), ...priority].slice(-12)
   const turnId = crypto.randomUUID()
   const createdAt = new Date().toISOString()
-  const [capabilities, snapshot, context] = await Promise.all([
-    getStylistCapabilities(signal), readAgentSnapshot(repository), dayContext(today, signal),
-    Promise.all(photos.map(photo => assets.put({ ...photo, createdAt }))).then(() => {
-      if (photos.length) onAttachments(photos.map(({ id, name }) => ({ id, name })))
-    }),
-  ])
+  await Promise.all(photos.map(photo => assets.put({ ...photo, createdAt })))
+  if (photos.length) onAttachments(photos.map(({ id, name }) => ({ id, name })))
   signal.throwIfAborted()
-  if (!capabilities.configured) throw new Error('Подключите модель гардероба, чтобы разобрать фотографию.')
   const images = (await Promise.all(imageIds.map(id => assets.get(id).catch(() => undefined)))).filter(item => item !== undefined)
   if (!images.length) throw new Error('Фотография недоступна. Прикрепите её ещё раз.')
   const receipts: WardrobeToolReceipt[] = []
-  let clarification: string | undefined
   const execute = createChatToolExecutor({
     repository, assets, allowedImageIds: images.map(image => image.id),
     photoPolicy: (requiresCutout || currentImageIds.length && intent.removing) && targetIds.length
@@ -98,25 +96,44 @@ export async function askWardrobePhoto({
       if (result.receipt) { receipts.push(result.receipt); onReceipt(result.receipt) }
     },
   })
-  const reply = await askStylist({
-    message, turnId, history: conversationHistory(history), snapshot, today, allowTrends: true, trendTopic: 'мода и одежда', dayContext: context,
-    currentImageIds, attachments: images.map(({ id, name, photo, sourceImageId }) => ({
-      id, name: name.slice(0, 120), processing: photo.processing, ...(sourceImageId ? { sourceImageId } : {}),
-    })),
-  }, signal, step => {
-    if (step.phase === 'queued') onStatus('Жду обработки фото…')
-    else if (step.tool && step.status === 'started') onStatus(traceLabels[step.tool] ?? 'Работаю с гардеробом…')
-    else onStatus('Готовлю ответ…')
-  }, async (call, toolSignal) => {
-    const result = await execute(call, toolSignal)
-    if (call.name === 'wardrobe_add_from_image' && !result.ok) clarification = result.inspection?.description
-    return result
-  })
-  if (requiresCutout && !receipts.some(receipt => receipt.tool === 'wardrobe_add_from_image' && receipt.garmentId)) {
-    const text = receipts.some(receipt => receipt.tool === 'wardrobe_remove_background')
-      ? 'Фон удалён. Вещь пока не добавлена. ' + (clarification ?? 'Напишите «Повтори добавление», чтобы продолжить с фото без фона.')
-      : 'Не удалось завершить удаление фона. Вещь не добавлена, фото осталось в чате. Напишите «Повтори добавление», чтобы попробовать снова.'
-    return { ...reply, status: 'limited' as const, text, actions: [] }
+
+  const saved = () => receipts.filter(receipt => receipt.tool === 'wardrobe_add_from_image' && receipt.garmentId)
+  // A dropped connection can hide the final server reply after tools have already run.
+  function interruptedReply(provider: string | null = null): WardrobeAgentReply {
+    const cutout = receipts.findLast(receipt => receipt.tool === 'wardrobe_remove_background')
+    const confirmed = saved()
+    const completed = targetIds.length > 0 && new Set(confirmed.map(receipt => receipt.imageId)).size >= targetIds.length
+    const summaries = [...new Set(receipts.map(receipt => receipt.summary))]
+    const retryId = targetIds.length === 1 ? cutout?.imageId ?? targetIds[0] : undefined
+    const hasCutout = !!cutout || images.some(image => image.id === retryId && image.photo.processing === 'background-removed')
+    if (!completed) summaries.push(confirmed.length
+      ? 'Часть вещей добавлена. Напишите «Повтори добавление», чтобы продолжить.'
+      : hasCutout
+        ? 'Вещь пока не добавлена. Напишите «Повтори добавление», чтобы продолжить с фото без фона.'
+        : 'Не удалось завершить удаление фона. Вещь не добавлена, фото осталось в чате. Напишите «Повтори добавление», чтобы попробовать снова.')
+    return {
+      text: summaries.join('\n\n'), status: completed ? 'completed' : 'limited', provider, actions: [], sources: [], trace: [], warnings: [],
+      ...(!completed && retryId ? { photoContinuation: { ...photoContinuation, imageId: retryId } } : {}),
+    }
   }
-  return reply
+
+  try {
+    const [snapshot, context] = await Promise.all([
+      readAgentSnapshot(repository), intent.removing || requiresCutout || photoContinuation ? undefined : dayContext(today, signal),
+    ])
+    const reply = await askStylist({
+      message, turnId, history: conversationHistory(history), snapshot, today, allowTrends: true, trendTopic: 'мода и одежда', dayContext: context,
+      currentImageIds, photoContinuation, attachments: images.map(({ id, name, photo, sourceImageId }) => ({
+        id, name: name.slice(0, 120), processing: photo.processing, ...(sourceImageId ? { sourceImageId } : {}),
+      })),
+    }, signal, step => {
+      if (step.phase === 'queued') onStatus('Жду обработки фото…')
+      else if (step.tool && step.status === 'started') onStatus(traceLabels[step.tool] ?? 'Работаю с гардеробом…')
+      else onStatus('Готовлю ответ…')
+    }, execute)
+    return requiresCutout && targetIds.length && reply.status === 'completed' && !saved().length ? interruptedReply(reply.provider) : reply
+  } catch (cause) {
+    if (signal.aborted || !requiresCutout || !targetIds.length) throw cause
+    return interruptedReply()
+  }
 }

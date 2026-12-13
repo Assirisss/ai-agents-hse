@@ -13,6 +13,7 @@ import { clientToolSchemas } from '../wardrobe/client-schema.js'
 import { createApp } from '../app.js'
 import { TrendResearchService } from '../trends/service.js'
 import { TrendMemory } from '../trends/memory.js'
+import { PhotoInspectionError } from '../../../frontend/src/modules/wardrobe/chatPhotos.js'
 
 const fields = { name: 'Белая футболка', category: 'tops' as const, color: 'white' as const, season: 'all' as const, brand: '', notes: 'Круглый вырез' }
 const finish: ToolCall = { name: 'wardrobe_finish', arguments: { text: 'Готово.', sourceIds: [] } }
@@ -78,6 +79,91 @@ void test('model-selected remove → add uses the returned image, fills fields i
     assert.equal(s.inspections(), 1)
     assert.equal(removals, 1)
     assert.equal((await s.repository.list()).length, 1)
+  } finally { await s.assets.close() }
+})
+
+void test('an explicit cutout and save runs through browser tools when the text planner fails, and retries reuse the same item', async () => {
+  const s = await setup()
+  const display = new Blob(['transparent image'], { type: 'image/png' })
+  let removals = 0
+  let plannerCalls = 0
+  const service = new WardrobeAgentService({ async next() { plannerCalls++; throw new Error('malformed model response') } })
+  const request = { ...s.request, message: 'Привет, удали фон и добавь вещь в гардероб', currentImageIds: [s.id] }
+  const executor = () => createChatToolExecutor({ ...s, allowedImageIds: [s.id],
+    removeBackground: async original => { removals++; return { original, display, processing: 'background-removed' } },
+  })
+  try {
+    const reply = await service.chat(request, active(), undefined, executor())
+    assert.equal(reply.status, 'completed')
+    assert.deepEqual(reply.trace.map(step => [step.tool, step.status]), [['wardrobe_remove_background', 'ok'], ['wardrobe_add_from_image', 'ok']])
+    assert.match(reply.text, /Фон удалён.*Белая футболка/)
+    assert.deepEqual(reply.warnings, [])
+    const [first] = await s.repository.list()
+    assert.equal(first.name, fields.name)
+    assert.equal(first.notes, fields.notes)
+    assert.equal(await first.photo.display.text(), 'transparent image')
+    assert.equal(await first.photo.original.text(), 'original photo')
+
+    const history = [{ role: 'user' as const, content: `${request.message}\nИзображения: ${JSON.stringify(request.attachments)}` }]
+    const retry = await service.chat({ ...request, message: 'Повтори добавление', history, currentImageIds: [] }, active(), undefined, executor())
+    assert.equal(retry.status, 'completed')
+    assert.match(retry.text, /уже в гардеробе/)
+    assert.deepEqual((await s.repository.list()).map(item => item.id), [first.id])
+    assert.equal(s.inspections(), 1)
+    assert.equal(removals, 1)
+    assert.equal(plannerCalls, 0)
+  } finally { await s.assets.close() }
+})
+
+void test('when vision stays unavailable, a concrete reply saves the existing cutout in a chat without a text planner', async () => {
+  const s = await setup()
+  const request = { ...s.request, message: 'Привет, удали фон и добавь вещь в гардероб', currentImageIds: [s.id] }
+  const display = new Blob(['transparent image'], { type: 'image/png' })
+  let removals = 0
+  const inspect = async () => { throw new PhotoInspectionError('Распознавание недоступно', true) }
+  const service = new WardrobeAgentService()
+  try {
+    const initial = await service.chat(request, active(), undefined, createChatToolExecutor({ ...s, inspect, allowedImageIds: [s.id],
+      removeBackground: async original => { removals++; return { original, display, processing: 'background-removed' } },
+    }))
+    assert.equal(initial.status, 'limited')
+    assert.match(initial.text, /Фон удалён.*название и цвет/)
+    assert.equal((await s.repository.list()).length, 0)
+    const cutout = await s.assets.get(initial.photoContinuation!.imageId)
+    assert.ok(cutout)
+    const history = [{ role: 'user' as const, content: `${request.message}\nИзображения: ${JSON.stringify(request.attachments)}` }]
+    const resumed = await service.chat({ ...request, currentImageIds: [], message: 'Белая футболка', history, photoContinuation: initial.photoContinuation,
+      attachments: [...request.attachments!, { id: cutout.id, name: cutout.name, processing: cutout.photo.processing, sourceImageId: cutout.sourceImageId }],
+    }, active(), undefined, createChatToolExecutor({ ...s, inspect, allowedImageIds: [cutout.id] }))
+    assert.equal(resumed.status, 'completed')
+    assert.match(resumed.text, /Белая футболка/)
+    assert.equal(resumed.photoContinuation, undefined)
+    const [saved] = await s.repository.list()
+    assert.equal(saved.category, 'tops')
+    assert.equal(saved.color, 'white')
+    assert.equal(await saved.photo.display.text(), 'transparent image')
+    assert.equal(removals, 1)
+  } finally { await s.assets.close() }
+})
+
+void test('conditional photo requests and other destinations cannot save anything in the wardrobe', async () => {
+  const s = await setup()
+  const display = new Blob(['transparent image'], { type: 'image/png' })
+  const service = new WardrobeAgentService(planner(() => [finish]))
+  try {
+    for (const message of ['Как удалить фон и добавить вещь в гардероб?', 'Если получится, удали фон и добавь вещь',
+      'Я уже добавил вещь, убери фон', 'Удали фон и добавь в избранное', 'Удали фон, но не добавляй вещь']) {
+      const calls: string[] = []
+      const execute = createChatToolExecutor({ ...s, allowedImageIds: [s.id],
+        removeBackground: async original => ({ original, display, processing: 'background-removed' }),
+      })
+      await service.chat({ ...s.request, message, currentImageIds: [s.id] }, active(), undefined, (call, signal) => {
+        calls.push(call.name)
+        return execute(call, signal)
+      })
+      assert.ok(!calls.includes('wardrobe_add_from_image'), message)
+    }
+    assert.equal((await s.repository.list()).length, 0)
   } finally { await s.assets.close() }
 })
 

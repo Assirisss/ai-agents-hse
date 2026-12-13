@@ -176,6 +176,7 @@ export default function Conversation({
         const actions = wardrobeReply?.actions ?? turn.reply?.stylistProducts
         const answer = turn.reply?.answer ?? (turn.wardrobe?.text ? wardrobeDisplayText(turn.wardrobe.text) : turn.legacyAnswer)
         const answerText = comparableText(answer ?? '')
+        const acknowledgesCutout = /фон удал[её]н[.!]|фото без фона готово/iu.test(answerText)
         return <article className="or-turn" key={turn.id} aria-label={'Вопрос: ' + turn.question}>
           <div className="or-question"><span className="or-sr-only">Вы</span><p>{turn.question}</p>
             {!!turn.attachments?.length && <div className="or-message-photos">{turn.attachments.map(photo => <ChatPhoto key={photo.id} id={photo.id} alt={photo.name}/>)}</div>}
@@ -186,8 +187,9 @@ export default function Conversation({
             {answer && <AssistantAnswer text={answer}/>}
             {turn.receipts?.map(receipt => {
               const summary = wardrobeDisplayText(receipt.summary)
-              const showSummary = !answerText.includes(comparableText(summary))
-              const photoId = receipt.tool === 'wardrobe_remove_background' ? receipt.imageId : undefined
+              const cutoutReceipt = receipt.tool === 'wardrobe_remove_background'
+              const showSummary = !(cutoutReceipt && acknowledgesCutout) && !answerText.includes(comparableText(summary))
+              const photoId = cutoutReceipt ? receipt.imageId : undefined
               const { garmentId } = receipt
               if (!showSummary && !photoId && !garmentId) return null
               return <div className="or-tool-receipt" key={receipt.id}>
